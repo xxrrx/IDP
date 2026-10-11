@@ -1,0 +1,24 @@
+groups:
+  - name: idp-platform
+    rules:
+      - alert: IDPServiceDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          summary: "IDP scrape target is down"
+          description: "Prometheus target {{ $labels.job }} / {{ $labels.instance }} is unavailable."
+          runbook_url: "https://example.invalid/runbooks/idp-service-down"
+
+      - alert: IDPHostDiskLikelyFullSoon
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"}) < 0.15
+        for: 10m
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          summary: "IDP host filesystem has less than 15% free space"
+          description: "Filesystem {{ $labels.mountpoint }} on {{ $labels.instance }} is below the free-space threshold."
+          runbook_url: "https://example.invalid/runbooks/idp-disk-pressure"

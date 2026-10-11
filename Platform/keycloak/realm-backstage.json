@@ -1,0 +1,61 @@
+{
+  "realm": "backstage",
+  "enabled": true,
+  "displayName": "Internal Developer Platform",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": true,
+  "clients": [
+    {
+      "clientId": "backstage",
+      "name": "Backstage",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${BACKSTAGE_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "publicClient": false,
+      "redirectUris": [
+        "http://localhost:7007/api/auth/oidc/handler/frame"
+      ],
+      "webOrigins": [
+        "http://localhost:7007"
+      ],
+      "attributes": {
+        "post.logout.redirect.uris": "http://localhost:7007/*"
+      },
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "roles",
+        "profile",
+        "basic",
+        "email"
+      ],
+      "optionalClientScopes": [
+        "address",
+        "phone",
+        "offline_access",
+        "microprofile-jwt"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "${BACKSTAGE_USER}",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Backstage",
+      "lastName": "Admin",
+      "email": "backstage@local.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BACKSTAGE_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

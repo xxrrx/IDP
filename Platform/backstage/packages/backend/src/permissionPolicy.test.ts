@@ -1,0 +1,48 @@
+import { AuthorizeResult } from '@backstage/plugin-permission-common';
+import { PolicyQueryUser } from '@backstage/plugin-permission-node';
+import { taskCreatePermission } from '@backstage/plugin-scaffolder-common/alpha';
+
+import { PortalPermissionPolicy } from './permissionPolicy';
+
+const policy = new PortalPermissionPolicy();
+
+function user(userEntityRef: string): PolicyQueryUser {
+  return {
+    info: { userEntityRef, ownershipEntityRefs: [userEntityRef] },
+  } as PolicyQueryUser;
+}
+
+describe('PortalPermissionPolicy', () => {
+  it('denies anonymous task creation', async () => {
+    await expect(
+      policy.handle({ permission: taskCreatePermission }),
+    ).resolves.toEqual({ result: AuthorizeResult.DENY });
+  });
+
+  it('denies task creation by a legacy guest identity', async () => {
+    await expect(
+      policy.handle(
+        { permission: taskCreatePermission },
+        user('user:default/guest'),
+      ),
+    ).resolves.toEqual({ result: AuthorizeResult.DENY });
+  });
+
+  it('allows task creation by a catalog-resolved user', async () => {
+    await expect(
+      policy.handle(
+        { permission: taskCreatePermission },
+        user('user:default/backstage-admin'),
+      ),
+    ).resolves.toEqual({ result: AuthorizeResult.ALLOW });
+  });
+
+  it('denies guest tokens issued in the development namespace', async () => {
+    await expect(
+      policy.handle(
+        { permission: taskCreatePermission },
+        user('user:development/guest'),
+      ),
+    ).resolves.toEqual({ result: AuthorizeResult.DENY });
+  });
+});

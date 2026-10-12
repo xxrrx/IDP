@@ -10,10 +10,14 @@ echo "Checking required files"
 test -f docker-compose.yml
 test -f .env.example
 test -f backstage/app-config.compose.yaml
+test -f postgres/init-databases.sh
+test -f vault/config/vault.hcl
+test -f k3s/bootstrap-argocd.sh
+test -f k3s/argocd-project.yaml
 test -f monitoring/prometheus/prometheus.yml
 
 echo "Validating compose syntax"
-docker compose config >/dev/null
+docker compose config --quiet
 
 echo "Validating monitoring YAML"
 node - <<'NODE'
@@ -28,11 +32,12 @@ for (const file of [
 }
 NODE
 
+echo "Validating deployment shell syntax"
+sh -n postgres/init-databases.sh
+sh -n k3s/bootstrap-argocd.sh
+
 echo "Validating Backstage TypeScript"
 cd "$platform_dir/backstage"
 yarn tsc
-
-echo "Validating deployment shell syntax"
-sh -n examples/monolithic-template/content/shared/deploy/deploy.sh
 
 echo "Local repository validation passed"

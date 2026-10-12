@@ -62,5 +62,5 @@ export default defineConfig({
 
   outputDir: 'node_modules/.cache/e2e-test-results',
 
-  projects: generateProjects(), // Find all packages with e2e-test folders
+  projects: generateProjects({ channel: 'chromium' }), // Use the Playwright-managed browser
 });

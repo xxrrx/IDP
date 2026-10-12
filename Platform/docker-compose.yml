@@ -1,6 +1,21 @@
 name: doan-idp
 
 services:
+  proxy:
+    image: caddy:2.11.7-alpine
+    restart: unless-stopped
+    profiles: [public]
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:-161.97.177.77}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [platform]
+
   postgres:
     image: postgres:17.6-alpine
     restart: unless-stopped
@@ -71,9 +86,11 @@ services:
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
       KC_HOSTNAME: ${KEYCLOAK_URL:-http://localhost:8081}
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_PROXY_HEADERS: xforwarded
       BACKSTAGE_CLIENT_SECRET: ${KEYCLOAK_BACKSTAGE_CLIENT_SECRET}
       BACKSTAGE_USER: ${KEYCLOAK_BACKSTAGE_USER}
       BACKSTAGE_PASSWORD: ${KEYCLOAK_BACKSTAGE_PASSWORD}
+      BACKSTAGE_PUBLIC_URL: ${FRONTEND_URL:-http://localhost:7007}
     volumes:
       - ./keycloak/realm-backstage.json:/opt/keycloak/data/import/realm-backstage.json:ro
     ports:
@@ -208,6 +225,8 @@ networks:
         - subnet: ${PLATFORM_SUBNET:-172.31.0.0/24}
 
 volumes:
+  caddy-data:
+  caddy-config:
   postgres-data:
   vault-data:
   vault-logs:

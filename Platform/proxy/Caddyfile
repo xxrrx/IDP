@@ -1,0 +1,19 @@
+{
+    default_sni {$PUBLIC_HOST}
+}
+
+{$PUBLIC_HOST} {
+    tls {
+        issuer acme https://acme-v02.api.letsencrypt.org/directory {
+            profile shortlived
+        }
+    }
+
+    @keycloak path /realms/* /resources/*
+    handle @keycloak {
+        reverse_proxy keycloak:8080
+    }
+    handle {
+        reverse_proxy backstage:7007
+    }
+}

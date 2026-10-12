@@ -23,14 +23,14 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   res.setHeader('Content-Type', 'application/json');
-  if (path === '/healthz') {
-    res.end(JSON.stringify({ status: 'ok' }));
-    return;
-  }
   try {
     const response = await fetch(metadataUrl, { signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw new Error('Upstream metadata unavailable');
     const metadata = withInternalRevocation(await response.json(), metadataUrl);
+    if (path === '/healthz') {
+      res.end(JSON.stringify({ status: 'ok' }));
+      return;
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.end(JSON.stringify(metadata));
   } catch {

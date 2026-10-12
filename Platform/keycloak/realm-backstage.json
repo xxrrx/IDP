@@ -17,13 +17,13 @@
       "directAccessGrantsEnabled": false,
       "publicClient": false,
       "redirectUris": [
-        "http://localhost:7007/api/auth/oidc/handler/frame"
+        "${BACKSTAGE_PUBLIC_URL}/api/auth/oidc/handler/frame"
       ],
       "webOrigins": [
-        "http://localhost:7007"
+        "${BACKSTAGE_PUBLIC_URL}"
       ],
       "attributes": {
-        "post.logout.redirect.uris": "http://localhost:7007/*"
+        "post.logout.redirect.uris": "${BACKSTAGE_PUBLIC_URL}/*"
       },
       "defaultClientScopes": [
         "web-origins",

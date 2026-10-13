@@ -195,6 +195,12 @@ scaffolder:
     # Fixed backend value. Templates must obtain repoUrl from
     # portal:github:repo-target and must never expose the owner as a parameter.
     centralOwner: ${GITHUB_CENTRAL_OWNER}
+  gitops:
+    repository: ${GITHUB_SHARED_GITOPS_REPOSITORY}
+    branch: ${GITHUB_SHARED_GITOPS_BRANCH}
+    token: ${GITHUB_SHARED_GITOPS_TOKEN}
+  dockerHub:
+    account: ${DOCKERHUB_ACCOUNT}
 
 catalog:
   import:

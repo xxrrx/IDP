@@ -90,6 +90,9 @@ async function signInWithKeycloak(
   const popupClosed = popup.waitForEvent('close');
   await popup.locator('#kc-login').click();
   await popupClosed;
+  await expect(
+    page.getByRole('link', { name: 'Create' }).first(),
+  ).toBeVisible();
 }
 
 async function chooseTemplate(page: Page, title: string) {
@@ -157,54 +160,65 @@ test('Keycloak protects the portal and supports the developer journey', async ({
 test('Microservice template validates inputs and reaches review', async ({
   page,
 }) => {
+  if (process.env.K02_LIVE_CREATE) test.setTimeout(240_000);
   await page.goto('/');
   await signInWithKeycloak(page, keycloakCredentials());
 
   await page.goto('/create');
   await expect(
-    page.getByText('Microservice with GitOps', { exact: true }),
+    page.getByText('Multi-service application with shared GitOps', {
+      exact: true,
+    }),
   ).toBeVisible();
-  await chooseTemplate(page, 'Microservice with GitOps');
+  await chooseTemplate(page, 'Multi-service application with shared GitOps');
 
   await expect(
-    page.getByRole('textbox', { name: /^Service name/ }),
+    page.getByRole('textbox', { name: /^Application name/ }),
   ).toBeVisible();
-  await page.getByRole('textbox', { name: /^Service name/ }).fill('Orders_API');
+  await page
+    .getByRole('textbox', { name: /^Application name/ })
+    .fill('Orders_API');
   await page
     .getByRole('textbox', { name: /^Description/ })
     .fill('HTTP API for internal order processing');
   await page.getByRole('button', { name: 'Next', exact: true }).click();
   await expect(
-    page.getByRole('textbox', { name: /^Service name/ }),
+    page.getByRole('textbox', { name: /^Application name/ }),
   ).toBeVisible();
 
-  await page.getByRole('textbox', { name: /^Service name/ }).fill('orders-api');
+  const appName = process.env.K02_LIVE_CREATE
+    ? process.env.K02_LIVE_APP_NAME ?? 'k02micro-1013a'
+    : 'orders-api';
+  await page.getByRole('textbox', { name: /^Application name/ }).fill(appName);
   await selectEntity(page, /^Catalog owner/, 'backstage-users');
   await selectEntity(page, /^System/, 'examples');
   await page.getByRole('button', { name: 'Next', exact: true }).click();
 
-  const runtime = page.getByRole('button', { name: /^Runtime/ });
-  await runtime.click();
+  await page.locator('#root_services_0_name').fill('api');
+  await page.locator('#root_services_0_description').fill('HTTP API');
+  await page.locator('#root_services_0_runtime').click();
+  await page.getByRole('option', { name: 'Node.js' }).click();
+  await page.getByTitle('Add Item').click();
+  await page.locator('#root_services_1_name').fill('worker');
+  await page.locator('#root_services_1_description').fill('Queue worker');
+  await page.locator('#root_services_1_runtime').click();
   await page.getByRole('option', { name: 'Python' }).click();
-  await expect(runtime).toContainText('Python');
-
-  await page
-    .getByRole('textbox', { name: /^Docker Hub image repository/ })
-    .fill('example-team/orders-api');
-  const namespace = page.getByRole('textbox', {
-    name: /^Kubernetes namespace/,
-  });
-  await namespace.fill('production');
   await page
     .getByRole('textbox', { name: /^Argo CD base URL/ })
-    .fill('https://argocd.internal.example');
-  await page.getByRole('button', { name: 'Review', exact: true }).click();
-  await expect(namespace).toBeVisible();
-
-  await namespace.fill('demo-orders-api');
+    .fill('https://argocd.161.97.177.77.nip.io');
   await page.getByRole('button', { name: 'Review', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Create' })).toBeVisible();
-  await expect(page.getByText('orders-api', { exact: true })).toBeVisible();
+  await expect(page.getByText(appName, { exact: true })).toBeVisible();
+  if (process.env.K02_LIVE_CREATE) {
+    await page.getByRole('button', { name: 'Create' }).click();
+    await expect(
+      page.getByRole('link', { name: /Shared GitOps path/ }),
+    ).toBeVisible({ timeout: 180_000 });
+    await expect(
+      page.getByRole('link', { name: /Open in catalog/ }),
+    ).toBeVisible();
+    console.log(`K02 live task: ${page.url()}`);
+  }
 });
 
 test('Keycloak user without a catalog identity is denied', async ({ page }) => {

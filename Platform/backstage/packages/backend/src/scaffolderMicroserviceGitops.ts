@@ -1,0 +1,254 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { isAbsolute, relative, resolve } from 'node:path';
+
+import { InputError } from '@backstage/errors';
+import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
+
+import {
+  MicroserviceInput,
+  SERVICE_RUNTIMES,
+  validateMicroserviceInput,
+} from './scaffolderMicroserviceInput';
+
+const DOCKER_HUB_ACCOUNT_PATTERN = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
+
+export type MicroserviceGitopsOptions = {
+  dockerHubAccount?: string;
+};
+
+function safeWorkspacePath(workspacePath: string, childPath: string) {
+  if (isAbsolute(childPath)) {
+    throw new InputError('GitOps targetPath must be relative');
+  }
+  const workspace = resolve(workspacePath);
+  const target = resolve(workspace, childPath);
+  const fromWorkspace = relative(workspace, target);
+  if (fromWorkspace === '..' || fromWorkspace.startsWith('../')) {
+    throw new InputError('GitOps targetPath must stay inside the workspace');
+  }
+  return target;
+}
+
+function deploymentYaml(input: {
+  appName: string;
+  serviceName: string;
+  namespace: string;
+  image: string;
+}) {
+  const workloadName = `${input.appName}-${input.serviceName}`;
+  return `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${workloadName}
+  namespace: ${input.namespace}
+  labels:
+    app.kubernetes.io/name: ${workloadName}
+    app.kubernetes.io/part-of: ${input.appName}
+    app.kubernetes.io/managed-by: argocd
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ${workloadName}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ${workloadName}
+        app.kubernetes.io/part-of: ${input.appName}
+    spec:
+      containers:
+        - name: ${input.serviceName}
+          # K04 may replace only this field, after the image was pushed.
+          image: ${input.image}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+`;
+}
+
+function serviceYaml(appName: string, serviceName: string, namespace: string) {
+  const workloadName = `${appName}-${serviceName}`;
+  return `apiVersion: v1
+kind: Service
+metadata:
+  name: ${workloadName}
+  namespace: ${namespace}
+  labels:
+    app.kubernetes.io/name: ${workloadName}
+    app.kubernetes.io/part-of: ${appName}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: ${workloadName}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+`;
+}
+
+export function createRenderMicroserviceGitopsAction(
+  options: MicroserviceGitopsOptions,
+) {
+  return createTemplateAction({
+    id: 'portal:microservice:render-gitops',
+    description:
+      'Renders an app path for the shared GitOps repository without publishing it.',
+    schema: {
+      input: {
+        appName: z => z.string().min(2).max(40),
+        description: z => z.string().min(10).max(200),
+        owner: z => z.string().min(1),
+        system: z => z.string().min(1),
+        environment: z => z.enum(['development', 'staging', 'production']),
+        argocdUrl: z => z.string().url(),
+        services: z =>
+          z
+            .array(
+              z.object({
+                name: z.string().min(2).max(40),
+                description: z.string().min(3).max(200),
+                runtime: z.enum(SERVICE_RUNTIMES),
+              }),
+            )
+            .min(1),
+        targetPath: z => z.string().default('gitops'),
+      },
+      output: {
+        gitopsPath: z => z.string(),
+        namespace: z => z.string(),
+        imageUpdateFiles: z => z.array(z.string()),
+        initialImagesReady: z => z.boolean(),
+      },
+    },
+    async handler(ctx) {
+      const parsed = validateMicroserviceInput(ctx.input as MicroserviceInput);
+      const dockerHubAccount = options.dockerHubAccount?.trim();
+      if (
+        !dockerHubAccount ||
+        !DOCKER_HUB_ACCOUNT_PATTERN.test(dockerHubAccount)
+      ) {
+        throw new InputError(
+          'The shared Docker Hub account is not configured correctly',
+        );
+      }
+
+      const requestedTarget = ctx.input.targetPath ?? './gitops';
+      if (requestedTarget !== './gitops' && requestedTarget !== 'gitops') {
+        throw new InputError('GitOps targetPath must be ./gitops');
+      }
+      const targetRoot = safeWorkspacePath(ctx.workspacePath, requestedTarget);
+      const appRelativePath = `apps/${parsed.appName}`;
+      const appRoot = safeWorkspacePath(targetRoot, appRelativePath);
+      const namespace = `demo-${parsed.appName}`;
+      const resources: string[] = [];
+      const imageUpdateFiles: string[] = [];
+
+      for (const service of parsed.services) {
+        if (`${parsed.appName}-${service.name}`.length > 63) {
+          throw new InputError(
+            `Kubernetes name '${parsed.appName}-${service.name}' exceeds 63 characters`,
+          );
+        }
+      }
+
+      await mkdir(resolve(targetRoot, 'apps'), { recursive: true });
+      try {
+        await mkdir(appRoot);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+          throw new InputError(
+            `GitOps path '${appRelativePath}' already exists; it will not be overwritten`,
+          );
+        }
+        throw error;
+      }
+      for (const service of parsed.services) {
+        const serviceRelativePath = `services/${service.name}`;
+        const serviceRoot = safeWorkspacePath(appRoot, serviceRelativePath);
+        const image = `docker.io/${dockerHubAccount}/${parsed.appName}-${service.name}:bootstrap`;
+        await mkdir(serviceRoot, { recursive: true });
+        await Promise.all([
+          writeFile(
+            resolve(serviceRoot, 'deployment.yaml'),
+            deploymentYaml({
+              appName: parsed.appName,
+              serviceName: service.name,
+              namespace,
+              image,
+            }),
+          ),
+          writeFile(
+            resolve(serviceRoot, 'service.yaml'),
+            serviceYaml(parsed.appName, service.name, namespace),
+          ),
+          writeFile(
+            resolve(serviceRoot, 'kustomization.yaml'),
+            `apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - deployment.yaml\n  - service.yaml\n`,
+          ),
+        ]);
+        resources.push(`  - ${serviceRelativePath}`);
+        imageUpdateFiles.push(
+          `${appRelativePath}/${serviceRelativePath}/deployment.yaml`,
+        );
+      }
+
+      await Promise.all([
+        writeFile(
+          resolve(appRoot, 'kustomization.yaml'),
+          `apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n${resources.join(
+            '\n',
+          )}\n`,
+        ),
+        writeFile(
+          resolve(appRoot, 'README.md'),
+          `# GitOps state for ${
+            parsed.appName
+          }\n\nThis directory is the only path owned by **${
+            parsed.appName
+          }** in the shared GitOps repository. All services deploy to \`${namespace}\`.\n\nThe generated \`:bootstrap\` image references are reservations, not proof that images exist. Do not create or enable the Argo CD Application until every service image has been built and pushed. K04 then changes only \`spec.template.spec.containers[0].image\` in the matching service's \`deployment.yaml\` to its immutable source-SHA image.\n\nExpected initial images:\n${parsed.services
+            .map(
+              service =>
+                `- \`docker.io/${dockerHubAccount}/${parsed.appName}-${service.name}:<source-sha>\``,
+            )
+            .join('\n')}\n`,
+        ),
+      ]);
+
+      ctx.output('gitopsPath', appRelativePath);
+      ctx.output('namespace', namespace);
+      ctx.output('imageUpdateFiles', imageUpdateFiles);
+      ctx.output('initialImagesReady', false);
+      ctx.logger.info('Rendered shared GitOps app path', {
+        taskId: ctx.task.id,
+        appName: parsed.appName,
+        gitopsPath: appRelativePath,
+        namespace,
+        services: parsed.services.map(service => service.name),
+      });
+    },
+  });
+}

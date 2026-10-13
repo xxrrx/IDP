@@ -1,0 +1,25 @@
+name: Template structure check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check application and service roots
+        shell: bash
+        run: |
+          test -f catalog-info.yaml
+          test -f README.md
+          test -n "$(find services -mindepth 1 -maxdepth 1 -type d -print -quit)"
+          while read -r service; do
+            test -f "$service/Dockerfile"
+            test -f "$service/README.md"
+          done < <(find services -mindepth 1 -maxdepth 1 -type d | sort)

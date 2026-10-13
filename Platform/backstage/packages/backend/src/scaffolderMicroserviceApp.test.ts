@@ -1,0 +1,242 @@
+import { TemplateAction } from '@backstage/plugin-scaffolder-node';
+import { ConfigReader } from '@backstage/config';
+import { ScmIntegrations } from '@backstage/integration';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+import {
+  createRenderMicroserviceAppAction,
+  createWorkspaceRender,
+} from './scaffolderMicroserviceApp';
+import { createRenderMicroserviceGitopsAction } from './scaffolderMicroserviceGitops';
+
+const baseInput = {
+  appName: 'orders',
+  description: 'Orders application',
+  owner: 'group:default/platform',
+  system: 'system:default/commerce',
+  environment: 'development',
+  argocdUrl: 'https://argocd.example.test',
+  services: [
+    { name: 'api', description: 'HTTP API', runtime: 'nodejs' as const },
+    { name: 'worker', description: 'Queue worker', runtime: 'python' as const },
+  ],
+};
+
+async function run(input = baseInput, workspacePath?: string) {
+  const render = jest.fn().mockResolvedValue(undefined);
+  const action = createRenderMicroserviceAppAction({
+    render,
+    githubOwner: 'central-platform',
+    sharedGitopsRepo: 'platform-gitops',
+  }) as unknown as TemplateAction;
+  await action.handler({
+    input,
+    workspacePath:
+      workspacePath ??
+      `/tmp/microservice-action-${process.pid}-${Date.now()}-${Math.random()}`,
+    task: { id: 'task-1' },
+    logger: { info: jest.fn() },
+  } as never);
+  return render;
+}
+
+describe('portal:microservice:render-app', () => {
+  it('renders one app root and one isolated directory per service', async () => {
+    const render = await run();
+    expect(render.mock.calls.map(call => call[0].targetPath)).toEqual([
+      './app',
+      './app/services/api',
+      './app/services/worker',
+    ]);
+    expect(render.mock.calls.map(call => call[0].url)).toEqual([
+      './skeleton/app',
+      './skeleton/nodejs',
+      './skeleton/python',
+    ]);
+    expect(render.mock.calls[1][0].values).toMatchObject({
+      appName: 'orders',
+      serviceName: 'api',
+      namespace: 'demo-orders',
+    });
+  });
+
+  it.each([
+    ['empty list', { ...baseInput, services: [] }, /At least one service/],
+    [
+      'duplicate names',
+      {
+        ...baseInput,
+        services: [baseInput.services[0], baseInput.services[0]],
+      },
+      /duplicated/,
+    ],
+    [
+      'path traversal',
+      {
+        ...baseInput,
+        services: [
+          {
+            name: '../escape',
+            description: 'escape',
+            runtime: 'java' as const,
+          },
+        ],
+      },
+      /DNS-compatible/,
+    ],
+    [
+      'overlong Kubernetes name',
+      {
+        ...baseInput,
+        appName: 'a'.repeat(40),
+        services: [
+          {
+            name: 'b'.repeat(24),
+            description: 'bad',
+            runtime: 'java' as const,
+          },
+        ],
+      },
+      /exceeds 63/,
+    ],
+  ])('rejects %s before rendering', async (_label, input, error) => {
+    await expect(run(input as typeof baseInput)).rejects.toThrow(error);
+  });
+
+  it('refuses to overwrite an existing app render target', async () => {
+    const workspace = await mkdtemp(
+      path.join(os.tmpdir(), 'render-collision-'),
+    );
+    await mkdir(path.join(workspace, 'app'));
+    try {
+      await expect(run(baseInput, workspace)).rejects.toThrow(
+        'render target already exists',
+      );
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it('renders two real apps through fetch:template', async () => {
+    const preservedRoot = process.env.MICRO_RENDER_OUTPUT;
+    const outputRoot = preservedRoot
+      ? path.resolve(preservedRoot)
+      : await mkdtemp(path.join(os.tmpdir(), 'real-app-render-'));
+    await mkdir(outputRoot, { recursive: true });
+    const templatePath = path.resolve(
+      __dirname,
+      '../../../examples/templates/microservice/template.yaml',
+    );
+    const render = createWorkspaceRender(
+      ScmIntegrations.fromConfig(new ConfigReader({})),
+      {
+        readTree: async () => {
+          throw new Error('local render must not use the URL reader');
+        },
+      },
+    );
+    const action = createRenderMicroserviceAppAction({
+      render,
+      githubOwner: 'central-platform',
+      sharedGitopsRepo: 'platform-gitops',
+    }) as unknown as TemplateAction;
+    const gitopsAction = createRenderMicroserviceGitopsAction({
+      dockerHubAccount: 'platform-images',
+    }) as unknown as TemplateAction;
+    const apps = [
+      baseInput,
+      {
+        ...baseInput,
+        appName: 'billing',
+        description: 'Billing application',
+        services: [
+          {
+            name: 'api',
+            description: 'Billing API',
+            runtime: 'java' as const,
+          },
+        ],
+      },
+    ];
+    try {
+      for (const input of apps) {
+        const workspace = path.join(outputRoot, input.appName);
+        await mkdir(workspace, { recursive: true });
+        await action.handler({
+          input,
+          workspacePath: workspace,
+          templateInfo: { baseUrl: pathToFileURL(templatePath).href },
+          task: { id: `real-render-${input.appName}` },
+          logger: new Proxy({}, { get: () => jest.fn() }),
+          checkpoint: async ({ fn }: { fn: () => Promise<unknown> }) => fn(),
+          output: () => undefined,
+          createTemporaryDirectory: async () =>
+            mkdtemp(path.join(os.tmpdir(), 'fetch-template-')),
+          getInitiatorCredentials: async () => ({
+            principal: { type: 'none' },
+          }),
+        } as never);
+        await gitopsAction.handler({
+          input: { ...input, targetPath: './gitops' },
+          workspacePath: workspace,
+          task: { id: `real-gitops-render-${input.appName}` },
+          logger: { info: jest.fn() },
+          output: () => undefined,
+        } as never);
+      }
+
+      await expect(
+        readFile(
+          path.join(outputRoot, 'orders/app/services/api/src/server.js'),
+          'utf8',
+        ),
+      ).resolves.toContain("request.url === '/health'");
+      await expect(
+        readFile(
+          path.join(outputRoot, 'orders/app/services/worker/src/server.py'),
+          'utf8',
+        ),
+      ).resolves.toContain('self.path == "/health"');
+      await expect(
+        readFile(path.join(outputRoot, 'orders/app/catalog-info.yaml'), 'utf8'),
+      ).resolves.toContain('central-platform/orders');
+      await expect(
+        readFile(
+          path.join(outputRoot, 'orders/app/services/api/package.json'),
+          'utf8',
+        ),
+      ).resolves.toContain('"name": "orders-api"');
+      await expect(
+        readFile(
+          path.join(outputRoot, 'billing/app/services/api/src/Main.java'),
+          'utf8',
+        ),
+      ).resolves.toContain('public final class Main');
+      await expect(
+        readFile(
+          path.join(
+            outputRoot,
+            'orders/gitops/apps/orders/services/worker/deployment.yaml',
+          ),
+          'utf8',
+        ),
+      ).resolves.toContain('namespace: demo-orders');
+      await expect(
+        readFile(
+          path.join(
+            outputRoot,
+            'billing/gitops/apps/billing/services/api/deployment.yaml',
+          ),
+          'utf8',
+        ),
+      ).resolves.toContain('namespace: demo-billing');
+    } finally {
+      if (!preservedRoot) {
+        await rm(outputRoot, { recursive: true, force: true });
+      }
+    }
+  });
+});

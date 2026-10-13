@@ -1,17 +1,17 @@
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
-  name: ${{ values.name }}
+  name: ${{ values.appName }}
   description: ${{ values.description | dump }}
   annotations:
     github.com/project-slug: ${{ values.githubOwner }}/${{ values.appRepo }}
-    backstage.io/kubernetes-id: ${{ values.name }}
+    backstage.io/kubernetes-id: ${{ values.appName }}
   links:
     - title: Application repository
       url: https://github.com/${{ values.githubOwner }}/${{ values.appRepo }}
       icon: github
-    - title: GitOps repository
-      url: https://github.com/${{ values.githubOwner }}/${{ values.gitopsRepo }}
+    - title: Shared GitOps path
+      url: https://github.com/${{ values.githubOwner }}/${{ values.sharedGitopsRepo }}/tree/main/apps/${{ values.appName }}
       icon: github
     - title: Build workflow
       url: https://github.com/${{ values.githubOwner }}/${{ values.appRepo }}/actions

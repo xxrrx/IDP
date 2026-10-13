@@ -16,6 +16,16 @@ export class PortalPermissionPolicy implements PermissionPolicy {
       if (!userEntityRef || /^user:[^/]+\/guest$/.test(userEntityRef)) {
         return { result: AuthorizeResult.DENY };
       }
+
+      const ownerGroups = (user?.info.ownershipEntityRefs ?? [])
+        .map(ref => ref.toLowerCase())
+        .filter(ref => /^group:[^/]+\/.+/.test(ref));
+      if (
+        ownerGroups.length === 0 ||
+        ownerGroups.every(ref => /^group:[^/]+\/guests$/.test(ref))
+      ) {
+        return { result: AuthorizeResult.DENY };
+      }
     }
 
     return { result: AuthorizeResult.ALLOW };

@@ -1,0 +1,6 @@
+.git
+.github
+node_modules
+coverage
+README.md
+catalog-info.yaml

@@ -6,9 +6,15 @@ import { PortalPermissionPolicy } from './permissionPolicy';
 
 const policy = new PortalPermissionPolicy();
 
-function user(userEntityRef: string): PolicyQueryUser {
+function user(
+  userEntityRef: string,
+  ownershipEntityRefs: string[] = ['group:default/backstage-users'],
+): PolicyQueryUser {
   return {
-    info: { userEntityRef, ownershipEntityRefs: [userEntityRef] },
+    info: {
+      userEntityRef,
+      ownershipEntityRefs: [userEntityRef, ...ownershipEntityRefs],
+    },
   } as PolicyQueryUser;
 }
 
@@ -42,6 +48,24 @@ describe('PortalPermissionPolicy', () => {
       policy.handle(
         { permission: taskCreatePermission },
         user('user:development/guest'),
+      ),
+    ).resolves.toEqual({ result: AuthorizeResult.DENY });
+  });
+
+  it('denies a resolved user without an owner group', async () => {
+    await expect(
+      policy.handle(
+        { permission: taskCreatePermission },
+        user('user:default/unassigned', []),
+      ),
+    ).resolves.toEqual({ result: AuthorizeResult.DENY });
+  });
+
+  it('denies a user whose only owner group is guests', async () => {
+    await expect(
+      policy.handle(
+        { permission: taskCreatePermission },
+        user('user:default/limited', ['group:default/guests']),
       ),
     ).resolves.toEqual({ result: AuthorizeResult.DENY });
   });

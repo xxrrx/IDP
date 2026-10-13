@@ -92,6 +92,21 @@ async function signInWithKeycloak(
   await popupClosed;
 }
 
+async function chooseTemplate(page: Page, title: string) {
+  const templateCard = page
+    .getByText(title, { exact: true })
+    .locator('xpath=ancestor::*[.//button[normalize-space()="Choose"]][1]');
+  await templateCard
+    .getByRole('button', { name: 'Choose', exact: true })
+    .click();
+}
+
+async function selectEntity(page: Page, label: RegExp, entityName: string) {
+  const picker = page.getByRole('textbox', { name: label });
+  await picker.fill(entityName);
+  await page.getByRole('option', { name: new RegExp(entityName, 'i') }).click();
+}
+
 test('Keycloak protects the portal and supports the developer journey', async ({
   page,
   baseURL,
@@ -108,6 +123,7 @@ test('Keycloak protects the portal and supports the developer journey', async ({
   await signInWithKeycloak(page, keycloakCredentials());
 
   await page.goto('/');
+  await page.getByRole('menuitem', { name: /^All \d+$/ }).click();
   await expect(
     page.getByRole('link', { name: 'example-website', exact: true }),
   ).toBeVisible();
@@ -123,7 +139,7 @@ test('Keycloak protects the portal and supports the developer journey', async ({
   await expect(
     page.getByText('Example Node.js Template', { exact: true }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Choose', exact: true }).click();
+  await chooseTemplate(page, 'Example Node.js Template');
   await expect(page.getByRole('textbox', { name: /^Name/ })).toBeVisible();
   await page.getByRole('textbox', { name: /^Name/ }).fill('oidc-e2e-check');
   await page.getByRole('button', { name: 'Next', exact: true }).click();
@@ -136,6 +152,59 @@ test('Keycloak protects the portal and supports the developer journey', async ({
   await page.getByTestId('sign-out').click();
   await expect(page.getByText('Keycloak', { exact: true })).toBeVisible();
   await expect(page.getByText(/guest/i)).toHaveCount(0);
+});
+
+test('Microservice template validates inputs and reaches review', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await signInWithKeycloak(page, keycloakCredentials());
+
+  await page.goto('/create');
+  await expect(
+    page.getByText('Microservice with GitOps', { exact: true }),
+  ).toBeVisible();
+  await chooseTemplate(page, 'Microservice with GitOps');
+
+  await expect(
+    page.getByRole('textbox', { name: /^Service name/ }),
+  ).toBeVisible();
+  await page.getByRole('textbox', { name: /^Service name/ }).fill('Orders_API');
+  await page
+    .getByRole('textbox', { name: /^Description/ })
+    .fill('HTTP API for internal order processing');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(
+    page.getByRole('textbox', { name: /^Service name/ }),
+  ).toBeVisible();
+
+  await page.getByRole('textbox', { name: /^Service name/ }).fill('orders-api');
+  await selectEntity(page, /^Catalog owner/, 'backstage-users');
+  await selectEntity(page, /^System/, 'examples');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+
+  const runtime = page.getByRole('button', { name: /^Runtime/ });
+  await runtime.click();
+  await page.getByRole('option', { name: 'Python' }).click();
+  await expect(runtime).toContainText('Python');
+
+  await page
+    .getByRole('textbox', { name: /^Docker Hub image repository/ })
+    .fill('example-team/orders-api');
+  const namespace = page.getByRole('textbox', {
+    name: /^Kubernetes namespace/,
+  });
+  await namespace.fill('production');
+  await page
+    .getByRole('textbox', { name: /^Argo CD base URL/ })
+    .fill('https://argocd.internal.example');
+  await page.getByRole('button', { name: 'Review', exact: true }).click();
+  await expect(namespace).toBeVisible();
+
+  await namespace.fill('demo-orders-api');
+  await page.getByRole('button', { name: 'Review', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Create' })).toBeVisible();
+  await expect(page.getByText('orders-api', { exact: true })).toBeVisible();
 });
 
 test('Keycloak user without a catalog identity is denied', async ({ page }) => {

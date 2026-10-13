@@ -52,6 +52,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_CENTRAL_OWNER: ${GITHUB_CENTRAL_OWNER:-}
       AUTH_OIDC_CLIENT_ID: backstage
       AUTH_OIDC_CLIENT_SECRET: ${KEYCLOAK_BACKSTAGE_CLIENT_SECRET}
       AUTH_OIDC_METADATA_URL: http://oidc-metadata:8080/realms/backstage/.well-known/openid-configuration
@@ -59,6 +60,7 @@ services:
     command: ["node", "packages/backend", "--config", "app-config.yaml", "--config", "app-config.compose.yaml"]
     volumes:
       - ./backstage/app-config.compose.yaml:/app/app-config.compose.yaml:ro
+      - ./backstage/examples:/app/examples:ro
     ports:
       - "${PLATFORM_BIND_ADDRESS:-127.0.0.1}:7007:7007"
     depends_on:

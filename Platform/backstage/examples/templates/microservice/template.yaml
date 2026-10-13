@@ -1,0 +1,222 @@
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: microservice-gitops
+  title: Microservice with GitOps
+  description: Creates separate application and Kubernetes GitOps repositories
+  tags:
+    - microservice
+    - gitops
+    - kubernetes
+spec:
+  owner: group:default/backstage-users
+  type: service
+  parameters:
+    - title: Service identity
+      required: [name, description, owner, system]
+      properties:
+        name:
+          title: Service name
+          type: string
+          description: Lowercase DNS-compatible name; repository names are derived from it
+          minLength: 2
+          maxLength: 40
+          pattern: '^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$'
+          ui:field: EntityNamePicker
+          ui:autofocus: true
+        description:
+          title: Description
+          type: string
+          minLength: 10
+          maxLength: 200
+        owner:
+          title: Catalog owner
+          type: string
+          pattern: '^group:[a-z0-9._-]+/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$'
+          description: Team accountable for this service
+          ui:field: OwnerPicker
+          ui:options:
+            catalogFilter:
+              kind: Group
+        system:
+          title: System
+          type: string
+          pattern: '^system:[a-z0-9._-]+/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$'
+          description: Existing catalog system containing the service
+          ui:field: EntityPicker
+          ui:options:
+            catalogFilter:
+              kind: System
+            defaultKind: System
+            defaultNamespace: default
+    - title: Runtime and delivery
+      required: [runtime, imageRepository, namespace, environment, argocdUrl]
+      properties:
+        runtime:
+          title: Runtime
+          type: string
+          default: nodejs
+          enum: [nodejs, python, java]
+          enumNames: [Node.js, Python, Java]
+        imageRepository:
+          title: Docker Hub image repository
+          type: string
+          description: Namespace and repository without a tag
+          minLength: 3
+          maxLength: 200
+          pattern: '^[a-z0-9]+(?:[._-][a-z0-9]+)*/[a-z0-9]+(?:[._-][a-z0-9]+)*$'
+        namespace:
+          title: Kubernetes namespace
+          type: string
+          default: demo-sample
+          minLength: 1
+          maxLength: 63
+          pattern: '^demo-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$'
+        environment:
+          title: Environment
+          type: string
+          default: development
+          enum: [development, staging, production]
+          enumNames: [Development, Staging, Production]
+        argocdUrl:
+          title: Argo CD base URL
+          type: string
+          format: uri
+          pattern: '^https://[^/]+(?:/[^/]+)*$'
+          description: HTTPS URL without a trailing slash
+  steps:
+    - id: app-target
+      name: Resolve central application repository target
+      action: portal:github:repo-target
+      input:
+        repositoryName: ${{ parameters.name }}
+        catalogOwner: ${{ parameters.owner }}
+    - id: gitops-target
+      name: Resolve central GitOps repository target
+      action: portal:github:repo-target
+      input:
+        repositoryName: ${{ parameters.name }}-gitops
+        catalogOwner: ${{ parameters.owner }}
+    - id: render-nodejs
+      name: Render Node.js application repository
+      if: ${{ parameters.runtime === 'nodejs' }}
+      action: fetch:template
+      input:
+        url: ./skeleton/nodejs
+        targetPath: ./app
+        values:
+          name: ${{ parameters.name }}
+          description: ${{ parameters.description }}
+          owner: ${{ parameters.owner }}
+          system: ${{ parameters.system }}
+          runtime: ${{ parameters.runtime }}
+          imageRepository: ${{ parameters.imageRepository }}
+          namespace: ${{ parameters.namespace }}
+          environment: ${{ parameters.environment }}
+          argocdUrl: ${{ parameters.argocdUrl }}
+          githubOwner: ${{ steps['app-target'].output.repositoryOwner }}
+          appRepo: ${{ parameters.name }}
+          gitopsRepo: ${{ parameters.name }}-gitops
+    - id: render-python
+      name: Render Python application repository
+      if: ${{ parameters.runtime === 'python' }}
+      action: fetch:template
+      input:
+        url: ./skeleton/python
+        targetPath: ./app
+        values:
+          name: ${{ parameters.name }}
+          description: ${{ parameters.description }}
+          owner: ${{ parameters.owner }}
+          system: ${{ parameters.system }}
+          runtime: ${{ parameters.runtime }}
+          imageRepository: ${{ parameters.imageRepository }}
+          namespace: ${{ parameters.namespace }}
+          environment: ${{ parameters.environment }}
+          argocdUrl: ${{ parameters.argocdUrl }}
+          githubOwner: ${{ steps['app-target'].output.repositoryOwner }}
+          appRepo: ${{ parameters.name }}
+          gitopsRepo: ${{ parameters.name }}-gitops
+    - id: render-java
+      name: Render Java application repository
+      if: ${{ parameters.runtime === 'java' }}
+      action: fetch:template
+      input:
+        url: ./skeleton/java
+        targetPath: ./app
+        values:
+          name: ${{ parameters.name }}
+          description: ${{ parameters.description }}
+          owner: ${{ parameters.owner }}
+          system: ${{ parameters.system }}
+          runtime: ${{ parameters.runtime }}
+          imageRepository: ${{ parameters.imageRepository }}
+          namespace: ${{ parameters.namespace }}
+          environment: ${{ parameters.environment }}
+          argocdUrl: ${{ parameters.argocdUrl }}
+          githubOwner: ${{ steps['app-target'].output.repositoryOwner }}
+          appRepo: ${{ parameters.name }}
+          gitopsRepo: ${{ parameters.name }}-gitops
+    - id: render-gitops
+      name: Render GitOps repository
+      action: fetch:template
+      input:
+        url: ./skeleton/gitops
+        targetPath: ./gitops
+        values:
+          name: ${{ parameters.name }}
+          description: ${{ parameters.description }}
+          owner: ${{ parameters.owner }}
+          system: ${{ parameters.system }}
+          runtime: ${{ parameters.runtime }}
+          imageRepository: ${{ parameters.imageRepository }}
+          namespace: ${{ parameters.namespace }}
+          environment: ${{ parameters.environment }}
+          argocdUrl: ${{ parameters.argocdUrl }}
+          githubOwner: ${{ steps['gitops-target'].output.repositoryOwner }}
+          appRepo: ${{ parameters.name }}
+          gitopsRepo: ${{ parameters.name }}-gitops
+    - id: publish-app
+      name: Publish application repository
+      action: publish:github
+      input:
+        repoUrl: ${{ steps['app-target'].output.repoUrl }}
+        sourcePath: ./app
+        description: ${{ parameters.description }}
+        defaultBranch: main
+        repoVisibility: private
+    - id: publish-gitops
+      name: Publish GitOps repository
+      action: publish:github
+      input:
+        repoUrl: ${{ steps['gitops-target'].output.repoUrl }}
+        sourcePath: ./gitops
+        description: GitOps state for ${{ parameters.name }}
+        defaultBranch: main
+        repoVisibility: private
+    - id: register
+      name: Register service component
+      action: catalog:register
+      input:
+        repoContentsUrl: ${{ steps['publish-app'].output.repoContentsUrl }}
+        catalogInfoPath: /catalog-info.yaml
+  output:
+    text:
+      - title: Publishing actor
+        content: Requested by `${{ steps['app-target'].output.actorEntityRef }}`
+    links:
+      - title: Application repository
+        icon: github
+        url: ${{ steps['publish-app'].output.remoteUrl }}
+      - title: GitOps repository
+        icon: github
+        url: ${{ steps['publish-gitops'].output.remoteUrl }}
+      - title: Application CI
+        icon: dashboard
+        url: ${{ steps['publish-app'].output.remoteUrl }}/actions
+      - title: Planned Argo CD application
+        icon: dashboard
+        url: ${{ parameters.argocdUrl }}/applications/${{ parameters.name }}
+      - title: Open in catalog
+        icon: catalog
+        entityRef: ${{ steps['register'].output.entityRef }}

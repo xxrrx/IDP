@@ -191,6 +191,10 @@ auth:
 
 scaffolder:
   # see https://backstage.io/docs/features/software-templates/configuration for software template options
+  github:
+    # Fixed backend value. Templates must obtain repoUrl from
+    # portal:github:repo-target and must never expose the owner as a parameter.
+    centralOwner: ${GITHUB_CENTRAL_OWNER}
 
 catalog:
   import:
@@ -206,6 +210,11 @@ catalog:
     # Local example template
     - type: file
       target: ../../examples/template/template.yaml
+      rules:
+        - allow: [Template]
+
+    - type: file
+      target: ../../examples/templates/microservice/template.yaml
       rules:
         - allow: [Template]
 

@@ -43,6 +43,10 @@ catalog:
       rules:
         - allow: [Template]
     - type: file
+      target: ./examples/templates/microservice/template.yaml
+      rules:
+        - allow: [Template]
+    - type: file
       target: ./examples/org.yaml
       rules:
         - allow: [User, Group]

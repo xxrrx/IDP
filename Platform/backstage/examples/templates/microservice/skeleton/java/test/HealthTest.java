@@ -1,0 +1,32 @@
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+
+public final class HealthTest {
+  public static void main(String[] args) throws Exception {
+    HttpServer server = Main.createServer(new InetSocketAddress("127.0.0.1", 0));
+    server.start();
+    try {
+      int port = server.getAddress().getPort();
+      HttpClient client = HttpClient.newHttpClient();
+      HttpResponse<String> health = client.send(
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/health")).build(),
+          HttpResponse.BodyHandlers.ofString());
+      if (health.statusCode() != 200 || !health.body().contains("\"ok\"")) {
+        throw new AssertionError("health endpoint failed");
+      }
+      HttpResponse<String> missing = client.send(
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/missing")).build(),
+          HttpResponse.BodyHandlers.ofString());
+      if (missing.statusCode() != 404) {
+        throw new AssertionError("unknown route did not return 404");
+      }
+      System.out.println("Health endpoint tests passed");
+    } finally {
+      server.stop(0);
+    }
+  }
+}

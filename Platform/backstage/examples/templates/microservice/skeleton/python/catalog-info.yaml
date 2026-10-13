@@ -1,0 +1,23 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: ${{ values.name }}
+  description: ${{ values.description | dump }}
+  annotations:
+    github.com/project-slug: ${{ values.githubOwner }}/${{ values.appRepo }}
+    backstage.io/kubernetes-id: ${{ values.name }}
+  links:
+    - title: Application repository
+      url: https://github.com/${{ values.githubOwner }}/${{ values.appRepo }}
+      icon: github
+    - title: GitOps repository
+      url: https://github.com/${{ values.githubOwner }}/${{ values.gitopsRepo }}
+      icon: github
+    - title: Build workflow
+      url: https://github.com/${{ values.githubOwner }}/${{ values.appRepo }}/actions
+      icon: dashboard
+spec:
+  type: service
+  lifecycle: experimental
+  owner: ${{ values.owner }}
+  system: ${{ values.system }}

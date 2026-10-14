@@ -122,6 +122,12 @@ spec:
         description: ${{ parameters.description }}
         defaultBranch: main
         repoVisibility: private
+    - id: provision-actions-secrets
+      name: Provision registry secrets and start initial image build
+      action: portal:github:provision-actions-secrets
+      input:
+        repositoryName: ${{ parameters.appName }}
+        catalogOwner: ${{ parameters.owner }}
     - id: reserve-gitops-path
       name: Reserve application path in shared GitOps repository
       action: portal:microservice:reserve-gitops-path
@@ -148,8 +154,11 @@ spec:
           until every initial image exists.
       - title: Creation status
         content: >-
-          App repository published; shared GitOps path reserved; catalog component
-          registered as `${{ steps['register'].output.entityRef }}`.
+          App repository published; `${{ steps['provision-actions-secrets'].output.provisionedSecretCount }}`
+          registry secrets provisioned; image CI enabled and
+          `${{ steps['provision-actions-secrets'].output.bootstrapWorkflow }}` dispatched;
+          shared GitOps path reserved; catalog component registered as
+          `${{ steps['register'].output.entityRef }}`.
       - title: Retry and recovery
         content: >-
           If a later step fails, retry the failed Backstage task from its checkpoint.

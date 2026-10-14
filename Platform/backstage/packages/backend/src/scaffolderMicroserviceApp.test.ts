@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import YAML from 'yaml';
 
 import {
   createRenderMicroserviceAppAction,
@@ -31,6 +32,7 @@ async function run(input = baseInput, workspacePath?: string) {
     render,
     githubOwner: 'central-platform',
     sharedGitopsRepo: 'platform-gitops',
+    dockerHubAccount: 'ledoanmanh',
   }) as unknown as TemplateAction;
   await action.handler({
     input,
@@ -142,6 +144,7 @@ describe('portal:microservice:render-app', () => {
       render,
       githubOwner: 'central-platform',
       sharedGitopsRepo: 'platform-gitops',
+      dockerHubAccount: 'ledoanmanh',
     }) as unknown as TemplateAction;
     const gitopsAction = createRenderMicroserviceGitopsAction({
       dockerHubAccount: 'platform-images',
@@ -203,6 +206,24 @@ describe('portal:microservice:render-app', () => {
       await expect(
         readFile(path.join(outputRoot, 'orders/app/catalog-info.yaml'), 'utf8'),
       ).resolves.toContain('central-platform/orders');
+      const workflow = await readFile(
+        path.join(outputRoot, 'orders/app/.github/workflows/ci.yaml'),
+        'utf8',
+      );
+      expect(workflow).toContain('DOCKERHUB_NAMESPACE: ledoanmanh');
+      expect(workflow).toContain('secrets.DOCKERHUB_USERNAME');
+      expect(workflow).toContain('secrets.DOCKERHUB_TOKEN');
+      expect(workflow).toContain("vars.IMAGE_CI_ENABLED == 'true'");
+      expect(workflow).toContain('${{ github.sha }}');
+      expect(workflow).toContain('services/${{ matrix.service }}/Dockerfile');
+      expect(workflow).not.toContain(':latest');
+      const workflowDocument = YAML.parse(workflow);
+      expect(workflowDocument.permissions).toEqual({ contents: 'read' });
+      expect(workflowDocument.on).toMatchObject({
+        push: { branches: ['main'] },
+        workflow_dispatch: null,
+      });
+      expect(workflowDocument.jobs.build.strategy['fail-fast']).toBe(false);
       await expect(
         readFile(
           path.join(outputRoot, 'orders/app/services/api/package.json'),

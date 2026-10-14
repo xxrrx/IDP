@@ -1,0 +1,96 @@
+name: Build and publish service images
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-ci-${{ values.appName }}-${{ '${{ github.ref }}' }}
+  cancel-in-progress: true
+
+env:
+  APP_NAME: ${{ values.appName }}
+  DOCKERHUB_NAMESPACE: ${{ values.dockerHubAccount }}
+
+jobs:
+  services:
+    name: Select services
+    if: ${{ '${{ vars.IMAGE_CI_ENABLED == \'true\' }}' }}
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ '${{ steps.select.outputs.matrix }}' }}
+      count: ${{ '${{ steps.select.outputs.count }}' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: select
+        name: Select changed services
+        shell: bash
+        env:
+          EVENT_NAME: ${{ '${{ github.event_name }}' }}
+          BEFORE_SHA: ${{ '${{ github.event.before }}' }}
+        run: |
+          set -euo pipefail
+          all_services() {
+            find services -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort
+          }
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" || -z "${BEFORE_SHA:-}" || "$BEFORE_SHA" =~ ^0+$ ]]; then
+            services="$(all_services)"
+          else
+            changed="$(git diff --name-only "$BEFORE_SHA" "${GITHUB_SHA}")"
+            if grep -Eq '^(\.github/workflows/ci\.yaml|catalog-info\.yaml)$' <<<"$changed"; then
+              services="$(all_services)"
+            else
+              services="$(awk -F/ '$1 == "services" && NF > 2 { print $2 }' <<<"$changed" | sort -u)"
+              services="$(while IFS= read -r service; do
+                [[ -n "$service" && -f "services/$service/Dockerfile" ]] && printf '%s\n' "$service"
+              done <<<"$services")"
+            fi
+          fi
+
+          matrix="$(jq -cn --arg services "$services" '{service: ($services | split("\n") | map(select(length > 0)))}')"
+          count="$(jq '.service | length' <<<"$matrix")"
+          printf 'matrix=%s\n' "$matrix" >>"$GITHUB_OUTPUT"
+          printf 'count=%s\n' "$count" >>"$GITHUB_OUTPUT"
+          printf 'Selected %s service(s): %s\n' "$count" "$services"
+
+  build:
+    name: Build and publish ${{ '${{ matrix.service }}' }}
+    needs: services
+    if: ${{ '${{ needs.services.outputs.count != \'0\' }}' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ '${{ fromJSON(needs.services.outputs.matrix) }}' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ '${{ secrets.DOCKERHUB_USERNAME }}' }}
+          password: ${{ '${{ secrets.DOCKERHUB_TOKEN }}' }}
+      - id: image
+        name: Test, build and push immutable image
+        uses: docker/build-push-action@v6
+        with:
+          context: services/${{ '${{ matrix.service }}' }}
+          file: services/${{ '${{ matrix.service }}' }}/Dockerfile
+          push: true
+          tags: docker.io/${{ '${{ env.DOCKERHUB_NAMESPACE }}' }}/${{ '${{ env.APP_NAME }}' }}-${{ '${{ matrix.service }}' }}:${{ '${{ github.sha }}' }}
+          cache-from: type=gha,scope=${{ '${{ matrix.service }}' }}
+          cache-to: type=gha,mode=max,scope=${{ '${{ matrix.service }}' }}
+      - name: Record published digest
+        env:
+          SERVICE: ${{ '${{ matrix.service }}' }}
+          DIGEST: ${{ '${{ steps.image.outputs.digest }}' }}
+        run: |
+          printf '### Published `%s-%s:%s`\n\nDigest: `%s`\n' \
+            "$APP_NAME" "$SERVICE" "$GITHUB_SHA" "$DIGEST" >>"$GITHUB_STEP_SUMMARY"

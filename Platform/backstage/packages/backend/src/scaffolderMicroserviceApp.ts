@@ -25,6 +25,7 @@ export function createRenderMicroserviceAppAction(options: {
   render: Render;
   githubOwner?: string;
   sharedGitopsRepo?: string;
+  dockerHubAccount?: string;
 }): TemplateAction<MicroserviceInput> {
   return createTemplateAction({
     id: 'portal:microservice:render-app',
@@ -52,7 +53,14 @@ export function createRenderMicroserviceAppAction(options: {
     },
     async handler(ctx) {
       const input = validateMicroserviceInput(ctx.input);
-      if (!options.githubOwner || !options.sharedGitopsRepo) {
+      if (
+        !options.githubOwner ||
+        !options.sharedGitopsRepo ||
+        !options.dockerHubAccount ||
+        !/^[a-z0-9](?:[a-z0-9_-]{0,38}[a-z0-9])?$/.test(
+          options.dockerHubAccount,
+        )
+      ) {
         throw new Error('Central repository settings are not configured');
       }
       const appRoot = path.resolve(ctx.workspacePath, 'app');
@@ -73,6 +81,7 @@ export function createRenderMicroserviceAppAction(options: {
         argocdUrl: input.argocdUrl,
         githubOwner: options.githubOwner,
         sharedGitopsRepo: options.sharedGitopsRepo,
+        dockerHubAccount: options.dockerHubAccount,
         services: input.services,
       };
       await options.render({

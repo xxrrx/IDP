@@ -40,6 +40,9 @@ export default createBackendModule({
             sharedGitopsRepo: config.getOptionalString(
               'scaffolder.gitops.repository',
             ),
+            dockerHubAccount: config.getOptionalString(
+              'scaffolder.dockerHub.account',
+            ),
           }),
           createRenderMicroserviceGitopsAction({
             dockerHubAccount: config.getOptionalString(

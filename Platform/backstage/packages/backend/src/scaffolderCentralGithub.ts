@@ -18,6 +18,7 @@ import {
   scaffolderActionsExtensionPoint,
   TemplateAction,
 } from '@backstage/plugin-scaffolder-node';
+import { createProvisionGithubActionsSecretsAction } from './scaffolderGithubSecrets';
 
 const OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const REPOSITORY_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
@@ -252,6 +253,16 @@ export default createBackendModule({
 
         scaffolderActions.addActions(
           createCentralGithubTargetAction(options),
+          createProvisionGithubActionsSecretsAction({
+            centralOwner: options.centralOwner,
+            githubToken: githubDotCom?.getOptionalString('token'),
+            dockerHubUsername: config.getOptionalString(
+              'scaffolder.dockerHub.account',
+            ),
+            dockerHubToken: config.getOptionalString(
+              'scaffolder.dockerHub.token',
+            ),
+          }),
           guardCentralGithubPublishAction(
             createPublishGithubAction({
               integrations,

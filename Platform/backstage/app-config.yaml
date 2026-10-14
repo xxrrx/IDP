@@ -201,6 +201,9 @@ scaffolder:
     token: ${GITHUB_SHARED_GITOPS_TOKEN}
   dockerHub:
     account: ${DOCKERHUB_ACCOUNT}
+    # Backend-only credential consumed by the repository secret provisioning
+    # action. It must never be passed through template parameters or outputs.
+    token: ${DOCKERHUB_TOKEN}
 
 catalog:
   import:

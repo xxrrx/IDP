@@ -1,0 +1,407 @@
+import {
+  parseEntityRef,
+  stringifyEntityRef,
+  UserEntity,
+} from '@backstage/catalog-model';
+import { InputError } from '@backstage/errors';
+import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
+import sodium from 'libsodium-wrappers';
+
+const OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const REPOSITORY_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
+export const DOCKERHUB_SECRET_NAMES = [
+  'DOCKERHUB_USERNAME',
+  'DOCKERHUB_TOKEN',
+] as const;
+export const IMAGE_CI_VARIABLE = 'IMAGE_CI_ENABLED';
+export const IMAGE_CI_WORKFLOW = 'ci.yaml';
+
+export interface GithubActionsSecretsClient {
+  getPublicKey(
+    owner: string,
+    repository: string,
+  ): Promise<{ keyId: string; key: string }>;
+  putSecret(input: {
+    owner: string;
+    repository: string;
+    name: string;
+    encryptedValue: string;
+    keyId: string;
+  }): Promise<void>;
+  listSecretNames(owner: string, repository: string): Promise<string[]>;
+  validateProvisionTarget(
+    owner: string,
+    repository: string,
+    catalogOwner: string,
+  ): Promise<void>;
+  enableImageCi(owner: string, repository: string): Promise<void>;
+  dispatchBootstrap(
+    owner: string,
+    repository: string,
+    workflow: string,
+    ref: string,
+  ): Promise<void>;
+}
+
+type Request = (url: string, init?: RequestInit) => Promise<Response>;
+
+export class GithubActionsSecretsApiClient
+  implements GithubActionsSecretsClient
+{
+  constructor(
+    private readonly token: string,
+    private readonly request: Request = fetch,
+    private readonly timeoutMs = 15_000,
+  ) {
+    if (!token.trim()) {
+      throw new InputError('GitHub Actions secret credential is missing');
+    }
+  }
+
+  private async call(path: string, init?: RequestInit): Promise<any> {
+    let response: Response;
+    try {
+      response = await this.request(`https://api.github.com${path}`, {
+        ...init,
+        signal: AbortSignal.timeout(this.timeoutMs),
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${this.token}`,
+          'X-GitHub-Api-Version': '2022-11-28',
+          ...init?.headers,
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        (error.name === 'AbortError' || error.name === 'TimeoutError')
+      ) {
+        throw new Error('GitHub Actions secret request timed out');
+      }
+      throw new Error('GitHub Actions secret request failed');
+    }
+    if (!response.ok) {
+      let message: string;
+      if (response.status === 404) {
+        message = 'GitHub repository or Actions resource was not found';
+      } else if (response.status === 401 || response.status === 403) {
+        message = 'GitHub denied Actions secret provisioning';
+      } else {
+        message = `GitHub Actions secret request failed with status ${response.status}`;
+      }
+      const error = new Error(message) as Error & { status?: number };
+      error.status = response.status;
+      throw error;
+    }
+    return response.status === 204 ? undefined : response.json();
+  }
+
+  async getPublicKey(owner: string, repository: string) {
+    const result = await this.call(
+      `/repos/${owner}/${repository}/actions/secrets/public-key`,
+    );
+    return { keyId: result.key_id, key: result.key };
+  }
+
+  private async getTextFile(owner: string, repository: string, path: string) {
+    const result = await this.call(
+      `/repos/${owner}/${repository}/contents/${path}?ref=main`,
+    );
+    if (result.type !== 'file' || result.encoding !== 'base64') {
+      throw new Error('Published repository validation file is invalid');
+    }
+    return Buffer.from(result.content, 'base64').toString('utf8');
+  }
+
+  async validateProvisionTarget(
+    owner: string,
+    repository: string,
+    catalogOwner: string,
+  ) {
+    const [marker, catalog, workflow] = await Promise.all([
+      this.getTextFile(owner, repository, '.template-root'),
+      this.getTextFile(owner, repository, 'catalog-info.yaml'),
+      this.getTextFile(owner, repository, '.github/workflows/ci.yaml'),
+    ]);
+    const ownerLine = catalog
+      .split(/\r?\n/)
+      .some(line => line.trim() === `owner: ${catalogOwner}`);
+    if (
+      marker.trim() !== 'app' ||
+      !ownerLine ||
+      !workflow.includes("vars.IMAGE_CI_ENABLED == 'true'")
+    ) {
+      throw new Error(
+        'Repository is not the expected owner-bound gated application target',
+      );
+    }
+  }
+
+  async putSecret(input: {
+    owner: string;
+    repository: string;
+    name: string;
+    encryptedValue: string;
+    keyId: string;
+  }) {
+    await this.call(
+      `/repos/${input.owner}/${input.repository}/actions/secrets/${input.name}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          encrypted_value: input.encryptedValue,
+          key_id: input.keyId,
+        }),
+      },
+    );
+  }
+
+  async listSecretNames(owner: string, repository: string) {
+    const result = await this.call(
+      `/repos/${owner}/${repository}/actions/secrets?per_page=100`,
+    );
+    return (result.secrets ?? []).map(
+      (secret: { name: string }) => secret.name,
+    );
+  }
+
+  async enableImageCi(owner: string, repository: string) {
+    const variables = await this.call(
+      `/repos/${owner}/${repository}/actions/variables?per_page=100`,
+    );
+    const exists = (variables.variables ?? []).some(
+      (variable: { name: string }) => variable.name === IMAGE_CI_VARIABLE,
+    );
+    await this.call(
+      exists
+        ? `/repos/${owner}/${repository}/actions/variables/${IMAGE_CI_VARIABLE}`
+        : `/repos/${owner}/${repository}/actions/variables`,
+      {
+        method: exists ? 'PATCH' : 'POST',
+        body: JSON.stringify({ name: IMAGE_CI_VARIABLE, value: 'true' }),
+      },
+    );
+  }
+
+  async dispatchBootstrap(
+    owner: string,
+    repository: string,
+    workflow: string,
+    ref: string,
+  ) {
+    await this.call(
+      `/repos/${owner}/${repository}/actions/workflows/${encodeURIComponent(
+        workflow,
+      )}/dispatches`,
+      { method: 'POST', body: JSON.stringify({ ref }) },
+    );
+  }
+}
+
+export async function encryptGithubSecret(value: string, publicKey: string) {
+  await sodium.ready;
+  const keyBytes = sodium.from_base64(
+    publicKey,
+    sodium.base64_variants.ORIGINAL,
+  );
+  const encryptedBytes = sodium.crypto_box_seal(
+    sodium.from_string(value),
+    keyBytes,
+  );
+  return sodium.to_base64(encryptedBytes, sodium.base64_variants.ORIGINAL);
+}
+
+function requireCatalogUser(
+  ctx: {
+    user?: { ref?: string; entity?: UserEntity };
+  },
+  requestedOwner: string,
+) {
+  const actorRef = ctx.user?.ref?.toLowerCase();
+  const actorEntity = ctx.user?.entity;
+  if (!actorRef || !actorEntity || actorEntity.kind.toLowerCase() !== 'user') {
+    throw new InputError(
+      'A catalog-resolved user is required to provision repository secrets',
+    );
+  }
+  if (
+    stringifyEntityRef(actorEntity).toLowerCase() !== actorRef ||
+    /^user:[^/]+\/guest$/.test(actorRef)
+  ) {
+    throw new InputError('The secret provisioning actor is not authorized');
+  }
+  let catalogOwner: string;
+  try {
+    catalogOwner = stringifyEntityRef(
+      parseEntityRef(requestedOwner, {
+        defaultKind: 'Group',
+        defaultNamespace: 'default',
+      }),
+    ).toLowerCase();
+  } catch {
+    throw new InputError('Catalog owner must be a valid Group entity ref');
+  }
+  const memberships = [
+    ...(actorEntity.relations ?? [])
+      .filter(relation => relation.type === 'memberOf')
+      .map(relation => relation.targetRef),
+    ...(actorEntity.spec?.memberOf ?? []).map(String),
+  ].map(member =>
+    stringifyEntityRef(
+      parseEntityRef(member, {
+        defaultKind: 'Group',
+        defaultNamespace: actorEntity.metadata.namespace ?? 'default',
+      }),
+    ).toLowerCase(),
+  );
+  if (
+    !catalogOwner.startsWith('group:') ||
+    !memberships.includes(catalogOwner)
+  ) {
+    throw new InputError(
+      'The secret provisioning actor is not a member of the owner group',
+    );
+  }
+  return { actorRef, catalogOwner };
+}
+
+export type GithubActionsSecretsOptions = {
+  centralOwner?: string;
+  githubToken?: string;
+  dockerHubUsername?: string;
+  dockerHubToken?: string;
+  client?: GithubActionsSecretsClient;
+  encrypt?: (value: string, publicKey: string) => Promise<string>;
+  sleep?: (milliseconds: number) => Promise<void>;
+  dispatchAttempts?: number;
+};
+
+export function createProvisionGithubActionsSecretsAction(
+  options: GithubActionsSecretsOptions,
+) {
+  return createTemplateAction({
+    id: 'portal:github:provision-actions-secrets',
+    description:
+      'Provisions fixed Docker Hub Actions secrets from backend-only configuration.',
+    schema: {
+      input: {
+        repositoryName: z =>
+          z
+            .string()
+            .min(1)
+            .max(100)
+            .regex(REPOSITORY_PATTERN, 'Invalid GitHub repository name'),
+        catalogOwner: z => z.string().min(1),
+      },
+      output: {
+        repositoryUrl: z => z.string(),
+        secretNames: z => z.array(z.string()),
+        provisionedSecretCount: z => z.number(),
+        imageCiEnabled: z => z.boolean(),
+        bootstrapWorkflow: z => z.string(),
+        bootstrapRef: z => z.string(),
+      },
+    },
+    async handler(ctx) {
+      const owner = options.centralOwner?.trim();
+      const repository = ctx.input.repositoryName;
+      if (!owner || !OWNER_PATTERN.test(owner)) {
+        throw new InputError(
+          'Central GitHub publishing owner is not configured correctly',
+        );
+      }
+      if (!REPOSITORY_PATTERN.test(repository)) {
+        throw new InputError('Invalid GitHub repository name');
+      }
+      const username = options.dockerHubUsername?.trim();
+      const dockerHubToken = options.dockerHubToken?.trim();
+      if (!username || !dockerHubToken) {
+        throw new InputError(
+          'Backend Docker Hub Actions credentials are not configured',
+        );
+      }
+      const { actorRef, catalogOwner } = requireCatalogUser(
+        ctx,
+        ctx.input.catalogOwner,
+      );
+      const client =
+        options.client ??
+        new GithubActionsSecretsApiClient(options.githubToken ?? '');
+      const encrypt = options.encrypt ?? encryptGithubSecret;
+      await client.validateProvisionTarget(owner, repository, catalogOwner);
+      const publicKey = await client.getPublicKey(owner, repository);
+      const values: Record<(typeof DOCKERHUB_SECRET_NAMES)[number], string> = {
+        DOCKERHUB_USERNAME: username,
+        DOCKERHUB_TOKEN: dockerHubToken,
+      };
+      for (const name of DOCKERHUB_SECRET_NAMES) {
+        await client.putSecret({
+          owner,
+          repository,
+          name,
+          encryptedValue: await encrypt(values[name], publicKey.key),
+          keyId: publicKey.keyId,
+        });
+      }
+      const presentNames = await client.listSecretNames(owner, repository);
+      const missing = DOCKERHUB_SECRET_NAMES.filter(
+        name => !presentNames.includes(name),
+      );
+      if (missing.length > 0) {
+        throw new Error(
+          `GitHub did not confirm provisioned secret names: ${missing.join(
+            ', ',
+          )}`,
+        );
+      }
+      await client.enableImageCi(owner, repository);
+      const attempts = options.dispatchAttempts ?? 4;
+      const sleep =
+        options.sleep ??
+        ((milliseconds: number) =>
+          new Promise(resolve => setTimeout(resolve, milliseconds)));
+      let dispatched = false;
+      for (let attempt = 1; attempt <= attempts; attempt += 1) {
+        try {
+          await client.dispatchBootstrap(
+            owner,
+            repository,
+            IMAGE_CI_WORKFLOW,
+            'main',
+          );
+          dispatched = true;
+          break;
+        } catch (error) {
+          const status = (error as { status?: number }).status;
+          if (attempt === attempts || ![404, 409, 422].includes(status ?? 0)) {
+            throw new Error(
+              'Actions secrets and IMAGE_CI_ENABLED were configured, but the initial ci.yaml dispatch failed; retry this provisioning step without republishing the repository',
+            );
+          }
+          await sleep(500 * 2 ** (attempt - 1));
+        }
+      }
+      if (!dispatched) {
+        throw new Error(
+          'Actions secrets and IMAGE_CI_ENABLED were configured, but the initial ci.yaml dispatch failed; retry this provisioning step without republishing the repository',
+        );
+      }
+      ctx.logger.info('Provisioned repository Actions secrets', {
+        timestamp: new Date().toISOString(),
+        taskId: ctx.task.id,
+        actorEntityRef: actorRef,
+        repositoryOwner: owner,
+        repositoryName: repository,
+        secretNames: [...DOCKERHUB_SECRET_NAMES],
+        imageCiEnabled: true,
+        bootstrapWorkflow: IMAGE_CI_WORKFLOW,
+      });
+      ctx.output('repositoryUrl', `https://github.com/${owner}/${repository}`);
+      ctx.output('secretNames', [...DOCKERHUB_SECRET_NAMES]);
+      ctx.output('provisionedSecretCount', DOCKERHUB_SECRET_NAMES.length);
+      ctx.output('imageCiEnabled', true);
+      ctx.output('bootstrapWorkflow', IMAGE_CI_WORKFLOW);
+      ctx.output('bootstrapRef', 'main');
+    },
+  });
+}

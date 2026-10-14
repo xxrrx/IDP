@@ -148,6 +148,31 @@ const appFiles = (
   )
 ).filter(entry => !String(entry).endsWith('/'));
 assert(appFiles.includes('catalog-info.yaml'));
+assert(appFiles.includes('.github/workflows/ci.yaml'));
+assert(!appFiles.includes('.github/workflows/structure-check.yaml'));
+const imageWorkflow = await readFile(
+  path.join(
+    root,
+    'examples/templates/microservice/skeleton/app/.github/workflows/ci.yaml',
+  ),
+  'utf8',
+);
+for (const requiredText of [
+  'push:',
+  'branches: [main]',
+  'workflow_dispatch:',
+  'permissions:',
+  'contents: read',
+  'secrets.DOCKERHUB_USERNAME',
+  'secrets.DOCKERHUB_TOKEN',
+  'vars.IMAGE_CI_ENABLED',
+  'docker/build-push-action@v6',
+  'github.sha',
+  'steps.image.outputs.digest',
+]) {
+  assert(imageWorkflow.includes(requiredText), `CI is missing ${requiredText}`);
+}
+assert(!imageWorkflow.includes(':latest'));
 for (const runtime of properties.services.items.properties.runtime.enum) {
   const runtimeRoot = path.join(
     root,

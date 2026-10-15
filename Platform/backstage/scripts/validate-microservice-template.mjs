@@ -163,12 +163,15 @@ for (const requiredText of [
   'workflow_dispatch:',
   'permissions:',
   'contents: read',
+  'id-token: write',
   'secrets.DOCKERHUB_USERNAME',
   'secrets.DOCKERHUB_TOKEN',
   'vars.IMAGE_CI_ENABLED',
   'docker/build-push-action@v6',
   'github.sha',
   'steps.image.outputs.digest',
+  'ACTIONS_ID_TOKEN_REQUEST_URL',
+  'GITOPS_UPDATER_URL',
 ]) {
   assert(imageWorkflow.includes(requiredText), `CI is missing ${requiredText}`);
 }

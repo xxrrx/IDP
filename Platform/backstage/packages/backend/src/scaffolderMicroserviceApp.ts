@@ -26,6 +26,7 @@ export function createRenderMicroserviceAppAction(options: {
   githubOwner?: string;
   sharedGitopsRepo?: string;
   dockerHubAccount?: string;
+  gitopsUpdaterUrl?: string;
 }): TemplateAction<MicroserviceInput> {
   return createTemplateAction({
     id: 'portal:microservice:render-app',
@@ -82,6 +83,9 @@ export function createRenderMicroserviceAppAction(options: {
         githubOwner: options.githubOwner,
         sharedGitopsRepo: options.sharedGitopsRepo,
         dockerHubAccount: options.dockerHubAccount,
+        gitopsUpdaterUrl:
+          options.gitopsUpdaterUrl ??
+          'https://backstage.example.test/api/gitops-updater/v1/images',
         services: input.services,
       };
       await options.render({

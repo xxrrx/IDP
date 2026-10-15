@@ -199,6 +199,8 @@ scaffolder:
     repository: ${GITHUB_SHARED_GITOPS_REPOSITORY}
     branch: ${GITHUB_SHARED_GITOPS_BRANCH}
     token: ${GITHUB_SHARED_GITOPS_TOKEN}
+    oidcAudience: ${GITOPS_UPDATER_OIDC_AUDIENCE}
+    updaterUrl: ${GITOPS_UPDATER_URL}
   dockerHub:
     account: ${DOCKERHUB_ACCOUNT}
     # Backend-only credential consumed by the repository secret provisioning

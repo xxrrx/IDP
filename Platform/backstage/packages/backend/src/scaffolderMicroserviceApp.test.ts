@@ -218,7 +218,12 @@ describe('portal:microservice:render-app', () => {
       expect(workflow).toContain('services/${{ matrix.service }}/Dockerfile');
       expect(workflow).not.toContain(':latest');
       const workflowDocument = YAML.parse(workflow);
-      expect(workflowDocument.permissions).toEqual({ contents: 'read' });
+      expect(workflowDocument.permissions).toEqual({
+        contents: 'read',
+        'id-token': 'write',
+      });
+      expect(workflow).toContain('ACTIONS_ID_TOKEN_REQUEST_URL');
+      expect(workflow).toContain('/api/gitops-updater/v1/images');
       expect(workflowDocument.on).toMatchObject({
         push: { branches: ['main'] },
         workflow_dispatch: null,

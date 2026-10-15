@@ -3,6 +3,7 @@ import {
   createBackendModule,
 } from '@backstage/backend-plugin-api';
 import { ScmIntegrations } from '@backstage/integration';
+import { catalogServiceRef } from '@backstage/plugin-catalog-node';
 import { scaffolderActionsExtensionPoint } from '@backstage/plugin-scaffolder-node';
 
 import {
@@ -14,6 +15,7 @@ import {
   createReserveSharedGitopsPathAction,
   GithubSharedGitopsClient,
 } from './scaffolderSharedGitops';
+import { createRetryingCatalogRegisterAction } from './scaffolderCatalogRegister';
 
 export default createBackendModule({
   pluginId: 'scaffolder',
@@ -23,9 +25,10 @@ export default createBackendModule({
       deps: {
         config: coreServices.rootConfig,
         reader: coreServices.urlReader,
+        catalog: catalogServiceRef,
         scaffolderActions: scaffolderActionsExtensionPoint,
       },
-      async init({ config, reader, scaffolderActions }) {
+      async init({ config, reader, catalog, scaffolderActions }) {
         const render = createWorkspaceRender(
           ScmIntegrations.fromConfig(config),
           reader,
@@ -43,6 +46,9 @@ export default createBackendModule({
             dockerHubAccount: config.getOptionalString(
               'scaffolder.dockerHub.account',
             ),
+            gitopsUpdaterUrl:
+              config.getOptionalString('scaffolder.gitops.updaterUrl') ??
+              `${config.getString('backend.baseUrl')}/api/gitops-updater/v1/images`,
           }),
           createRenderMicroserviceGitopsAction({
             dockerHubAccount: config.getOptionalString(
@@ -60,6 +66,13 @@ export default createBackendModule({
               ? new GithubSharedGitopsClient(gitopsToken)
               : undefined,
             token: gitopsToken,
+          }),
+          createRetryingCatalogRegisterAction({
+            catalog,
+            integrations: ScmIntegrations.fromConfig(config),
+            centralOwner: config.getOptionalString(
+              'scaffolder.github.centralOwner',
+            ),
           }),
         );
       },

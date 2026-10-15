@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: image-ci-${{ values.appName }}-${{ '${{ github.ref }}' }}
@@ -15,6 +16,7 @@ concurrency:
 env:
   APP_NAME: ${{ values.appName }}
   DOCKERHUB_NAMESPACE: ${{ values.dockerHubAccount }}
+  GITOPS_UPDATER_URL: ${{ values.gitopsUpdaterUrl }}
 
 jobs:
   services:
@@ -94,3 +96,25 @@ jobs:
         run: |
           printf '### Published `%s-%s:%s`\n\nDigest: `%s`\n' \
             "$APP_NAME" "$SERVICE" "$GITHUB_SHA" "$DIGEST" >>"$GITHUB_STEP_SUMMARY"
+      - name: Request scoped GitOps image update
+        env:
+          SERVICE: ${{ '${{ matrix.service }}' }}
+          DIGEST: ${{ '${{ steps.image.outputs.digest }}' }}
+          RUN_ID: ${{ '${{ github.run_id }}' }}
+        run: |
+          set -euo pipefail
+          audience="${GITOPS_UPDATER_URL%/v1/images}"
+          oidc_response="$(curl --fail --silent --show-error \
+            --get "$ACTIONS_ID_TOKEN_REQUEST_URL" \
+            --data-urlencode "audience=$audience" \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN")"
+          oidc_token="$(jq -er '.value' <<<"$oidc_response")"
+          payload="$(jq -cn \
+            --arg app "$APP_NAME" --arg service "$SERVICE" \
+            --arg sourceSha "$GITHUB_SHA" --arg imageDigest "$DIGEST" \
+            --arg runId "$RUN_ID" \
+            '{app: $app, service: $service, sourceSha: $sourceSha, imageDigest: $imageDigest, runId: $runId}')"
+          curl --fail --silent --show-error \
+            -H "Authorization: Bearer $oidc_token" \
+            -H 'Content-Type: application/json' \
+            --data "$payload" "$GITOPS_UPDATER_URL"

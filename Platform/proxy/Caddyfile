@@ -2,6 +2,41 @@
     default_sni {$PUBLIC_HOST}
 }
 
+keycloak.{$PUBLIC_TOOLS_DOMAIN} {
+    reverse_proxy keycloak:8080
+}
+
+vault.{$PUBLIC_TOOLS_DOMAIN} {
+    reverse_proxy vault:8200
+}
+
+grafana.{$PUBLIC_TOOLS_DOMAIN} {
+    reverse_proxy grafana:3000
+}
+
+argocd.{$PUBLIC_TOOLS_DOMAIN} {
+    reverse_proxy https://k3s:30080 {
+        transport http {
+            # Argo CD serves its cluster-local certificate on this private hop.
+            tls_insecure_skip_verify
+        }
+    }
+}
+
+prometheus.{$PUBLIC_TOOLS_DOMAIN} {
+    basic_auth {
+        {$MONITORING_USER} {$MONITORING_PASSWORD_HASH}
+    }
+    reverse_proxy prometheus:9090
+}
+
+alertmanager.{$PUBLIC_TOOLS_DOMAIN} {
+    basic_auth {
+        {$MONITORING_USER} {$MONITORING_PASSWORD_HASH}
+    }
+    reverse_proxy alertmanager:9093
+}
+
 {$PUBLIC_HOST} {
     tls {
         issuer acme https://acme-v02.api.letsencrypt.org/directory {

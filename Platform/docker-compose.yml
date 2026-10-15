@@ -7,6 +7,9 @@ services:
     profiles: [public]
     environment:
       PUBLIC_HOST: ${PUBLIC_HOST:-161.97.177.77}
+      PUBLIC_TOOLS_DOMAIN: ${PUBLIC_TOOLS_DOMAIN:-161.97.177.77.nip.io}
+      MONITORING_USER: ${MONITORING_USER:-monitoring-admin}
+      MONITORING_PASSWORD_HASH: ${MONITORING_PASSWORD_HASH:-}
     ports:
       - "80:80"
       - "443:443"
@@ -94,6 +97,7 @@ services:
       KC_DB_USERNAME: ${KEYCLOAK_DB_USER}
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
       KC_HOSTNAME: ${KEYCLOAK_URL:-http://localhost:8081}
+      KC_HOSTNAME_ADMIN: ${KEYCLOAK_ADMIN_URL:-${KEYCLOAK_URL:-http://localhost:8081}}
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_PROXY_HEADERS: xforwarded
       BACKSTAGE_CLIENT_SECRET: ${KEYCLOAK_BACKSTAGE_CLIENT_SECRET}
@@ -163,6 +167,7 @@ services:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
       GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_ROOT_URL: ${GRAFANA_URL:-http://localhost:3001}
     volumes:
       - grafana-data:/var/lib/grafana
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro

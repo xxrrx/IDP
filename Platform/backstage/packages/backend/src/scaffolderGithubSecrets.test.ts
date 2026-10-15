@@ -218,6 +218,31 @@ describe('portal:github:provision-actions-secrets', () => {
     );
     expect(client.imageCiEnabled).toBe(true);
   });
+
+  it('recovers from dispatch partial failure by safely rerunning provisioning', async () => {
+    const client = new MockSecretsClient();
+    for (let index = 0; index < 4; index += 1) {
+      client.dispatchErrors.push(
+        Object.assign(new Error('remote body must stay hidden'), {
+          status: 404,
+        }),
+      );
+    }
+
+    await expect(run({ client })).rejects.toThrow(
+      /taskId=task-s02, phase=dispatch-initial-image-build/,
+    );
+    await expect(run({ client })).resolves.toBeDefined();
+
+    expect(client.imageCiEnabled).toBe(true);
+    expect(client.names).toEqual([
+      'DOCKERHUB_USERNAME',
+      'DOCKERHUB_TOKEN',
+      'DOCKERHUB_USERNAME',
+      'DOCKERHUB_TOKEN',
+    ]);
+    expect(client.dispatches).toEqual([{ workflow: 'ci.yaml', ref: 'main' }]);
+  });
 });
 
 describe('GithubActionsSecretsApiClient failure mapping', () => {

@@ -328,33 +328,92 @@ export function createProvisionGithubActionsSecretsAction(
         options.client ??
         new GithubActionsSecretsApiClient(options.githubToken ?? '');
       const encrypt = options.encrypt ?? encryptGithubSecret;
-      await client.validateProvisionTarget(owner, repository, catalogOwner);
-      const publicKey = await client.getPublicKey(owner, repository);
+      const repositoryUrl = `https://github.com/${owner}/${repository}`;
+      const recoveryError = (phase: string, action: string, error: unknown) =>
+        new Error(
+          `Secret provisioning failed (taskId=${
+            ctx.task.id
+          }, phase=${phase}, repository=${repositoryUrl}). ${action}. Failure category: ${
+            (error as { status?: number } | undefined)?.status
+              ? `HTTP ${(error as { status: number }).status}`
+              : error instanceof InputError
+              ? 'input'
+              : 'backend-or-network'
+          }`,
+        );
+      try {
+        await client.validateProvisionTarget(owner, repository, catalogOwner);
+      } catch (error) {
+        throw recoveryError(
+          'validate-target',
+          'Verify the published app ownership marker and retry this step',
+          error,
+        );
+      }
+      let publicKey: { keyId: string; key: string };
+      try {
+        publicKey = await client.getPublicKey(owner, repository);
+      } catch (error) {
+        throw recoveryError(
+          'get-public-key',
+          'Restore GitHub Actions secret access and retry this step',
+          error,
+        );
+      }
       const values: Record<(typeof DOCKERHUB_SECRET_NAMES)[number], string> = {
         DOCKERHUB_USERNAME: username,
         DOCKERHUB_TOKEN: dockerHubToken,
       };
       for (const name of DOCKERHUB_SECRET_NAMES) {
-        await client.putSecret({
-          owner,
-          repository,
-          name,
-          encryptedValue: await encrypt(values[name], publicKey.key),
-          keyId: publicKey.keyId,
-        });
+        try {
+          await client.putSecret({
+            owner,
+            repository,
+            name,
+            encryptedValue: await encrypt(values[name], publicKey.key),
+            keyId: publicKey.keyId,
+          });
+        } catch (error) {
+          throw recoveryError(
+            `put-secret:${name}`,
+            'Fix GitHub secret write access and retry; confirmed secrets are safely overwritten with the same backend values',
+            error,
+          );
+        }
       }
-      const presentNames = await client.listSecretNames(owner, repository);
+      let presentNames: string[];
+      try {
+        presentNames = await client.listSecretNames(owner, repository);
+      } catch (error) {
+        throw recoveryError(
+          'confirm-secret-names',
+          'Restore GitHub secret metadata access and retry this step',
+          error,
+        );
+      }
       const missing = DOCKERHUB_SECRET_NAMES.filter(
         name => !presentNames.includes(name),
       );
       if (missing.length > 0) {
-        throw new Error(
+        throw recoveryError(
+          'confirm-secret-names',
           `GitHub did not confirm provisioned secret names: ${missing.join(
             ', ',
-          )}`,
+          )}. Retry this step; image CI remains disabled until both names are confirmed`,
+          new Error(
+            `GitHub did not confirm secret names: ${missing.join(', ')}`,
+          ),
         );
       }
-      await client.enableImageCi(owner, repository);
+      try {
+        await client.enableImageCi(owner, repository);
+      } catch (error) {
+        throw recoveryError(
+          'enable-image-ci',
+          'Restore Actions variable access and retry this step; existing secrets remain reusable',
+          error,
+        );
+      }
       const attempts = options.dispatchAttempts ?? 4;
       const sleep =
         options.sleep ??
@@ -374,16 +433,20 @@ export function createProvisionGithubActionsSecretsAction(
         } catch (error) {
           const status = (error as { status?: number }).status;
           if (attempt === attempts || ![404, 409, 422].includes(status ?? 0)) {
-            throw new Error(
-              'Actions secrets and IMAGE_CI_ENABLED were configured, but the initial ci.yaml dispatch failed; retry this provisioning step without republishing the repository',
+            throw recoveryError(
+              'dispatch-initial-image-build',
+              'Actions secrets and IMAGE_CI_ENABLED are configured; retry this provisioning step without republishing the repository',
+              error,
             );
           }
           await sleep(500 * 2 ** (attempt - 1));
         }
       }
       if (!dispatched) {
-        throw new Error(
-          'Actions secrets and IMAGE_CI_ENABLED were configured, but the initial ci.yaml dispatch failed; retry this provisioning step without republishing the repository',
+        throw recoveryError(
+          'dispatch-initial-image-build',
+          'Actions secrets and IMAGE_CI_ENABLED are configured; retry this provisioning step without republishing the repository',
+          new Error('dispatch attempts exhausted'),
         );
       }
       ctx.logger.info('Provisioned repository Actions secrets', {
@@ -396,7 +459,7 @@ export function createProvisionGithubActionsSecretsAction(
         imageCiEnabled: true,
         bootstrapWorkflow: IMAGE_CI_WORKFLOW,
       });
-      ctx.output('repositoryUrl', `https://github.com/${owner}/${repository}`);
+      ctx.output('repositoryUrl', repositoryUrl);
       ctx.output('secretNames', [...DOCKERHUB_SECRET_NAMES]);
       ctx.output('provisionedSecretCount', DOCKERHUB_SECRET_NAMES.length);
       ctx.output('imageCiEnabled', true);

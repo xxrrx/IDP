@@ -18,6 +18,8 @@ import {
   scaffolderActionsExtensionPoint,
   TemplateAction,
 } from '@backstage/plugin-scaffolder-node';
+import { readFile, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { createProvisionGithubActionsSecretsAction } from './scaffolderGithubSecrets';
 
 const OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
@@ -26,7 +28,88 @@ const REPOSITORY_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
 export type CentralGithubTargetOptions = {
   centralOwner?: string;
   credentialConfigured: boolean;
+  githubToken?: string;
+  existingRepositoryClient?: ExistingAppRepositoryClient;
 };
+
+export interface ExistingAppRepositoryClient {
+  inspect(
+    owner: string,
+    repository: string,
+  ): Promise<
+    | {
+        htmlUrl: string;
+        defaultBranch: string;
+        commitSha: string;
+        templateRoot: string;
+        provisioningTask: string;
+        catalogInfo: string;
+      }
+    | undefined
+  >;
+}
+
+class GithubExistingAppRepositoryClient implements ExistingAppRepositoryClient {
+  constructor(private readonly token: string) {}
+
+  private async get(path: string): Promise<any | undefined> {
+    let response: Response;
+    try {
+      response = await fetch(`https://api.github.com${path}`, {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${this.token}`,
+          'X-GitHub-Api-Version': '2022-11-28',
+        },
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch {
+      throw new InputError('Existing application repository check failed');
+    }
+    if (response.status === 404) return undefined;
+    if (!response.ok) {
+      throw new InputError(
+        `Existing application repository check failed with status ${response.status}`,
+      );
+    }
+    return response.json();
+  }
+
+  async inspect(owner: string, repository: string) {
+    const metadata = await this.get(`/repos/${owner}/${repository}`);
+    if (!metadata) return undefined;
+    const branch = String(metadata.default_branch || 'main');
+    const [commit, marker, provisioningTask, catalog] = await Promise.all([
+      this.get(`/repos/${owner}/${repository}/commits/${branch}`),
+      this.get(
+        `/repos/${owner}/${repository}/contents/.template-root?ref=${branch}`,
+      ),
+      this.get(
+        `/repos/${owner}/${repository}/contents/.portal-provisioning-task?ref=${branch}`,
+      ),
+      this.get(
+        `/repos/${owner}/${repository}/contents/catalog-info.yaml?ref=${branch}`,
+      ),
+    ]);
+    if (!commit || !marker || !provisioningTask || !catalog) {
+      throw new InputError(
+        'Existing application repository is missing ownership evidence',
+      );
+    }
+    const decode = (file: any) =>
+      file.type === 'file' && file.encoding === 'base64'
+        ? Buffer.from(file.content, 'base64').toString('utf8')
+        : '';
+    return {
+      htmlUrl: String(metadata.html_url),
+      defaultBranch: branch,
+      commitSha: String(commit.sha),
+      templateRoot: decode(marker),
+      provisioningTask: decode(provisioningTask),
+      catalogInfo: decode(catalog),
+    };
+  }
+}
 
 function requireCatalogUser(ctx: {
   user?: { ref?: string; entity?: UserEntity };
@@ -119,6 +202,73 @@ export function guardCentralGithubPublishAction(
         repositoryOwner: owner,
         repositoryName: repositoryValues[0],
       });
+      if (ctx.input.sourcePath !== './app' && ctx.input.sourcePath !== 'app') {
+        throw new InputError(
+          'Application publish sourcePath must be the rendered app root',
+        );
+      }
+      const existingClient =
+        options.existingRepositoryClient ??
+        (options.githubToken
+          ? new GithubExistingAppRepositoryClient(options.githubToken)
+          : undefined);
+      const existing = await existingClient?.inspect(
+        owner,
+        repositoryValues[0],
+      );
+      if (existing) {
+        const existingOwner = existing.catalogInfo
+          .split(/\r?\n/)
+          .map(line => line.trim().toLowerCase())
+          .find(line => line.startsWith('owner: '))
+          ?.slice('owner: '.length);
+        if (
+          existing.templateRoot.trim() !== 'app' ||
+          existing.provisioningTask.trim() !== ctx.task.id ||
+          !existingOwner ||
+          !authorizedGroups.includes(existingOwner)
+        ) {
+          throw new InputError(
+            `Application repository collision at ${existing.htmlUrl}; existing content is not owned by this app request`,
+          );
+        }
+        ctx.output('remoteUrl', existing.htmlUrl);
+        ctx.output(
+          'repoContentsUrl',
+          `${existing.htmlUrl}/blob/${existing.defaultBranch}`,
+        );
+        ctx.output('commitHash', existing.commitSha);
+        ctx.logger.info('Reused owned application repository', {
+          timestamp: new Date().toISOString(),
+          taskId: ctx.task.id,
+          actorEntityRef: actorRef,
+          repositoryUrl: existing.htmlUrl,
+          commitSha: existing.commitSha,
+          recoveryAction: 'continue-with-secret-provisioning',
+        });
+        return;
+      }
+      if (existingClient) {
+        const provisioningMarker = resolve(
+          ctx.workspacePath,
+          'app',
+          '.portal-provisioning-task',
+        );
+        try {
+          await writeFile(provisioningMarker, `${ctx.task.id}\n`, {
+            flag: 'wx',
+          });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+          if (
+            (await readFile(provisioningMarker, 'utf8')).trim() !== ctx.task.id
+          ) {
+            throw new InputError(
+              'Rendered app contains a provisioning marker for another task',
+            );
+          }
+        }
+      }
       await stockAction.handler(ctx);
     },
   };
@@ -246,6 +396,7 @@ export default createBackendModule({
           credentialConfigured: Boolean(
             githubDotCom?.getOptionalString('token')?.trim(),
           ),
+          githubToken: githubDotCom?.getOptionalString('token'),
         };
         const integrations = ScmIntegrations.fromConfig(config);
         const githubCredentialsProvider =

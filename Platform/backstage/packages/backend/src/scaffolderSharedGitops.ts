@@ -339,6 +339,8 @@ export function createReserveSharedGitopsPathAction(options: {
         options.client ?? new GithubSharedGitopsClient(options.token ?? '');
       const repositoryUrl = `https://github.com/${owner}/${repo}`;
       const maxAttempts = options.maxAttempts ?? 3;
+      const recoveryContext = (phase: string, action: string) =>
+        `taskId=${ctx.task.id}, phase=${phase}, repository=${repositoryUrl}, path=${gitopsPath}. ${action}`;
 
       let appRepository: Awaited<
         ReturnType<SharedGitopsClient['getRepository']>
@@ -347,9 +349,10 @@ export function createReserveSharedGitopsPathAction(options: {
         appRepository = await client.getRepository(owner, ctx.input.appName);
       } catch (error) {
         throw new InputError(
-          `Application repository verification failed before any GitOps write: ${String(
-            error,
-          )}`,
+          `Application repository verification failed before any GitOps write (${recoveryContext(
+            'verify-app-repository',
+            'Restore repository read access and retry GitOps reservation',
+          )})`,
         );
       }
       if (
@@ -386,9 +389,10 @@ export function createReserveSharedGitopsPathAction(options: {
           head = await client.getHead(owner, repo, branch);
         } catch (error) {
           throw new InputError(
-            `Shared GitOps reservation failed before any write (phase=get-head): ${String(
-              error,
-            )}`,
+            `Shared GitOps reservation failed before any write (${recoveryContext(
+              'get-head',
+              'Restore shared repository read access and retry this step',
+            )})`,
           );
         }
         let existing: GitopsFile[];
@@ -401,9 +405,10 @@ export function createReserveSharedGitopsPathAction(options: {
           );
         } catch (error) {
           throw new InputError(
-            `Shared GitOps reservation failed before any write (phase=inspect-path): ${String(
-              error,
-            )}`,
+            `Shared GitOps reservation failed before any write (${recoveryContext(
+              'inspect-path',
+              'Restore shared path read access and retry this step',
+            )})`,
           );
         }
         if (existing.length > 0) {
@@ -428,7 +433,10 @@ export function createReserveSharedGitopsPathAction(options: {
             return;
           }
           throw new InputError(
-            `Shared GitOps path '${gitopsPath}' already exists with different ownership or content`,
+            `Shared GitOps path '${gitopsPath}' already exists with different ownership or content (${recoveryContext(
+              'collision',
+              'Do not overwrite or delete it; choose a new app name or resolve ownership manually',
+            )})`,
           );
         }
 
@@ -444,9 +452,10 @@ export function createReserveSharedGitopsPathAction(options: {
           });
         } catch (error) {
           throw new InputError(
-            `Shared GitOps reservation failed without moving the branch ref (phase=create-commit): ${String(
-              error,
-            )}`,
+            `Shared GitOps reservation failed without moving the branch ref (${recoveryContext(
+              'create-commit',
+              'Restore shared repository write access and retry this step',
+            )})`,
           );
         }
         try {
@@ -470,9 +479,10 @@ export function createReserveSharedGitopsPathAction(options: {
             attempt === maxAttempts
           ) {
             throw new InputError(
-              `Shared GitOps reservation failed without moving the branch ref (phase=update-ref, candidateCommit=${commitSha}): ${String(
-                error,
-              )}`,
+              `Shared GitOps reservation failed without moving the branch ref (${recoveryContext(
+                'update-ref',
+                `No path was reserved; retry from the latest head. candidateCommit=${commitSha}`,
+              )})`,
             );
           }
         }

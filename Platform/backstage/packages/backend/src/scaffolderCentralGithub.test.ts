@@ -136,7 +136,7 @@ describe('guarded publish:github', () => {
     user: unknown = catalogUser,
   ) {
     return {
-      input,
+      input: { sourcePath: './app', ...input },
       user,
       task: { id: 'task-456' },
       logger: { info: jest.fn() },
@@ -156,6 +156,74 @@ describe('guarded publish:github', () => {
     await guarded.handler(ctx);
 
     expect(handler).toHaveBeenCalledWith(ctx);
+  });
+
+  it('reuses an existing app repository owned by one of the actor groups', async () => {
+    const handler = jest.fn();
+    const output = jest.fn();
+    const guarded = guardCentralGithubPublishAction(
+      { id: 'publish:github', handler } as TemplateAction,
+      {
+        centralOwner: 'central-platform',
+        credentialConfigured: true,
+        existingRepositoryClient: {
+          inspect: async () => ({
+            htmlUrl: 'https://github.com/central-platform/orders-api',
+            defaultBranch: 'main',
+            commitSha: 'existing-sha',
+            templateRoot: 'app\n',
+            provisioningTask: 'task-456\n',
+            catalogInfo: 'spec:\n  owner: group:default/platform-team\n',
+          }),
+        },
+      },
+    );
+    const ctx = context({
+      repoUrl: 'github.com?owner=central-platform&repo=orders-api',
+    }) as unknown as { output: jest.Mock };
+    ctx.output = output;
+
+    await guarded.handler(ctx as never);
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(output.mock.calls).toEqual([
+      ['remoteUrl', 'https://github.com/central-platform/orders-api'],
+      [
+        'repoContentsUrl',
+        'https://github.com/central-platform/orders-api/blob/main',
+      ],
+      ['commitHash', 'existing-sha'],
+    ]);
+  });
+
+  it('rejects an existing app repository owned by another request', async () => {
+    const handler = jest.fn();
+    const guarded = guardCentralGithubPublishAction(
+      { id: 'publish:github', handler } as TemplateAction,
+      {
+        centralOwner: 'central-platform',
+        credentialConfigured: true,
+        existingRepositoryClient: {
+          inspect: async () => ({
+            htmlUrl: 'https://github.com/central-platform/orders-api',
+            defaultBranch: 'main',
+            commitSha: 'foreign-sha',
+            templateRoot: 'app\n',
+            provisioningTask: 'another-task\n',
+            catalogInfo: 'spec:\n  owner: group:default/other-team\n',
+          }),
+        },
+      },
+    );
+
+    await expect(
+      guarded.handler(
+        context({
+          repoUrl: 'github.com?owner=central-platform&repo=orders-api',
+        }),
+      ),
+    ).rejects.toThrow('repository collision');
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it.each([

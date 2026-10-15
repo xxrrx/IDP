@@ -1,0 +1,21 @@
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    ingressClass:
+      isDefaultClass: false
+    service:
+      spec:
+        type: NodePort
+    ports:
+      web:
+        nodePort: 30081
+        forwardedHeaders:
+          trustedIPs:
+            - 172.31.0.0/24
+      websecure:
+        expose:
+          default: false

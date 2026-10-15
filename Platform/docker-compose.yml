@@ -201,11 +201,12 @@ services:
 
   k3s:
     image: rancher/k3s:v1.37.1-k3s1
+    hostname: k3s
     restart: unless-stopped
     privileged: true
     command:
       - server
-      - --disable=traefik
+      - --node-name=k3s
       - --disable=servicelb
       - --write-kubeconfig-mode=644
       - --tls-san=k3s

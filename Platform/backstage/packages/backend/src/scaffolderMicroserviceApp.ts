@@ -39,7 +39,6 @@ export function createRenderMicroserviceAppAction(options: {
         owner: z => z.string().min(1),
         system: z => z.string().min(1),
         environment: z => z.enum(['development', 'staging', 'production']),
-        argocdUrl: z => z.string().url(),
         services: z =>
           z
             .array(
@@ -79,7 +78,6 @@ export function createRenderMicroserviceAppAction(options: {
         system: input.system,
         environment: input.environment,
         namespace: `demo-${input.appName}`,
-        argocdUrl: input.argocdUrl,
         githubOwner: options.githubOwner,
         sharedGitopsRepo: options.sharedGitopsRepo,
         dockerHubAccount: options.dockerHubAccount,

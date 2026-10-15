@@ -28,6 +28,7 @@ for (const forbidden of [
   'namespace',
   'imageRepository',
   'sharedGitopsRepo',
+  'argocdUrl',
 ]) {
   assert(!(forbidden in properties), `wizard must not accept ${forbidden}`);
 }
@@ -57,7 +58,6 @@ const valid = {
     { name: 'worker', description: 'Queue worker', runtime: 'python' },
   ],
   environment: 'development',
-  argocdUrl: 'https://argocd.example.test',
 };
 assert(validate(valid), JSON.stringify(validate.errors));
 for (const invalid of [
@@ -94,7 +94,6 @@ for (const inputName of [
   'owner',
   'system',
   'environment',
-  'argocdUrl',
   'services',
   'targetPath',
 ]) {

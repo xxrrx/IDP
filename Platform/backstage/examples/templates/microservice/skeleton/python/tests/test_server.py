@@ -26,6 +26,12 @@ class HealthTest(unittest.TestCase):
             self.assertEqual(response.status, 200)
             self.assertEqual(json.load(response), {"status": "ok"})
 
+    def test_root_shows_runtime(self):
+        with urlopen(f"http://127.0.0.1:{self.server.server_port}/") as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.headers.get_content_type(), "text/plain")
+            self.assertEqual(response.read().decode("utf-8"), "Đang chạy runtime Python")
+
     def test_unknown_route(self):
         with self.assertRaises(HTTPError) as result:
             urlopen(f"http://127.0.0.1:{self.server.server_port}/missing")

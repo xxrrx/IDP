@@ -1,0 +1,20 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: k03live-1014b-api
+  namespace: demo-k03live-1014b
+  annotations:
+    portal.internal/exposure: public
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: k03live-1014b.161.97.177.77.nip.io
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: k03live-1014b-api
+                port:
+                  number: 80

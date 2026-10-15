@@ -9,9 +9,6 @@ metadata:
     - title: GitOps repository
       url: https://github.com/${{ values.githubOwner }}/${{ values.gitopsRepo }}
       icon: github
-    - title: Planned Argo CD application
-      url: ${{ values.argocdUrl }}/applications/${{ values.name }}
-      icon: dashboard
 spec:
   type: configuration
   owner: ${{ values.owner }}

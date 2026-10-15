@@ -19,7 +19,6 @@ const baseInput = {
   owner: 'group:default/platform',
   system: 'system:default/commerce',
   environment: 'development',
-  argocdUrl: 'https://argocd.example.test',
   services: [
     { name: 'api', description: 'HTTP API', runtime: 'nodejs' as const },
     { name: 'worker', description: 'Queue worker', runtime: 'python' as const },

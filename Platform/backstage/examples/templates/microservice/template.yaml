@@ -42,7 +42,7 @@ spec:
             defaultKind: System
             defaultNamespace: default
     - title: Services and delivery
-      required: [services, environment, argocdUrl]
+      required: [services, environment]
       properties:
         services:
           title: Services
@@ -78,11 +78,6 @@ spec:
           type: string
           default: development
           enum: [development, staging, production]
-        argocdUrl:
-          title: Argo CD base URL
-          type: string
-          format: uri
-          pattern: '^https://[^/]+(?:/[^/]+)*$'
   steps:
     - id: app-target
       name: Resolve central application repository target
@@ -100,7 +95,6 @@ spec:
         system: ${{ parameters.system }}
         services: ${{ parameters.services }}
         environment: ${{ parameters.environment }}
-        argocdUrl: ${{ parameters.argocdUrl }}
     - id: render-gitops
       name: Render the app path for the shared GitOps repository
       action: portal:microservice:render-gitops
@@ -110,7 +104,6 @@ spec:
         owner: ${{ parameters.owner }}
         system: ${{ parameters.system }}
         environment: ${{ parameters.environment }}
-        argocdUrl: ${{ parameters.argocdUrl }}
         services: ${{ parameters.services }}
         targetPath: ./gitops
     - id: publish-app

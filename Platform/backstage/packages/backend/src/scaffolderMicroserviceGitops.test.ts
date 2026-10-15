@@ -20,7 +20,6 @@ async function runAction(overrides: Record<string, unknown> = {}) {
       owner: 'group:default/platform-team',
       system: 'system:default/commerce',
       environment: 'development',
-      argocdUrl: 'https://argocd.example.com',
       services: [
         { name: 'api', description: 'Order API', runtime: 'nodejs' },
         { name: 'worker', description: 'Order worker', runtime: 'python' },
@@ -102,7 +101,6 @@ describe('portal:microservice:render-gitops', () => {
           owner: 'group:default/platform-team',
           system: 'system:default/commerce',
           environment: 'development',
-          argocdUrl: 'https://argocd.example.com',
           services: [
             { name: 'api', description: 'Order API', runtime: 'nodejs' },
           ],
@@ -151,7 +149,6 @@ describe('portal:microservice:render-gitops', () => {
           owner: 'group:default/platform-team',
           system: 'system:default/commerce',
           environment: 'development',
-          argocdUrl: 'https://argocd.example.com',
           services: [
             { name: 'api', description: 'Order API', runtime: 'nodejs' },
           ],

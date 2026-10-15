@@ -124,7 +124,6 @@ export function createRenderMicroserviceGitopsAction(
         owner: z => z.string().min(1),
         system: z => z.string().min(1),
         environment: z => z.enum(['development', 'staging', 'production']),
-        argocdUrl: z => z.string().url(),
         services: z =>
           z
             .array(

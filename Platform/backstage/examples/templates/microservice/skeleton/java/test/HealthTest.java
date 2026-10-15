@@ -12,6 +12,12 @@ public final class HealthTest {
     try {
       int port = server.getAddress().getPort();
       HttpClient client = HttpClient.newHttpClient();
+      HttpResponse<String> root = client.send(
+          HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/")).build(),
+          HttpResponse.BodyHandlers.ofString());
+      if (root.statusCode() != 200 || !"Đang chạy runtime Java".equals(root.body())) {
+        throw new AssertionError("root did not show the runtime");
+      }
       HttpResponse<String> health = client.send(
           HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/health")).build(),
           HttpResponse.BodyHandlers.ofString());

@@ -18,6 +18,16 @@ public final class Main {
   }
 
   private static void handle(HttpExchange exchange) throws IOException {
+    if ("GET".equals(exchange.getRequestMethod())
+        && "/".equals(exchange.getRequestURI().getPath())) {
+      byte[] body = "Đang chạy runtime Java".getBytes(StandardCharsets.UTF_8);
+      exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
+      exchange.sendResponseHeaders(200, body.length);
+      try (var output = exchange.getResponseBody()) {
+        output.write(body);
+      }
+      return;
+    }
     boolean healthy = "GET".equals(exchange.getRequestMethod())
         && "/health".equals(exchange.getRequestURI().getPath());
     int status = healthy ? 200 : 404;

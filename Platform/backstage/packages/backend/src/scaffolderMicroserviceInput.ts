@@ -9,7 +9,6 @@ export type MicroserviceInput = {
   owner: string;
   system: string;
   environment: 'development' | 'staging' | 'production';
-  argocdUrl: string;
   services: Array<{
     name: string;
     description: string;

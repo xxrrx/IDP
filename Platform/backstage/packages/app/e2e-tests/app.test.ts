@@ -81,6 +81,7 @@ function unknownIdentityCredentials() {
 async function signInWithKeycloak(
   page: Page,
   credentials: { username: string; password: string },
+  expectSignedIn = true,
 ) {
   const popupPromise = page.waitForEvent('popup');
   await page.getByRole('button', { name: /sign in/i }).click();
@@ -90,9 +91,10 @@ async function signInWithKeycloak(
   const popupClosed = popup.waitForEvent('close');
   await popup.locator('#kc-login').click();
   await popupClosed;
-  await expect(
-    page.getByRole('link', { name: 'Create' }).first(),
-  ).toBeVisible();
+  if (expectSignedIn)
+    await expect(
+      page.getByRole('link', { name: 'Create' }).first(),
+    ).toBeVisible();
 }
 
 async function chooseTemplate(page: Page, title: string) {
@@ -203,9 +205,6 @@ test('Microservice template validates inputs and reaches review', async ({
   await page.locator('#root_services_1_description').fill('Queue worker');
   await page.locator('#root_services_1_runtime').click();
   await page.getByRole('option', { name: 'Python' }).click();
-  await page
-    .getByRole('textbox', { name: /^Argo CD base URL/ })
-    .fill('https://argocd.161.97.177.77.nip.io');
   await page.getByRole('button', { name: 'Review', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Create' })).toBeVisible();
   await expect(page.getByText(appName, { exact: true })).toBeVisible();
@@ -217,7 +216,7 @@ test('Microservice template validates inputs and reaches review', async ({
     await expect(
       page.getByRole('link', { name: /Open in catalog/ }),
     ).toBeVisible();
-    console.log(`K02 live task: ${page.url()}`);
+    process.stdout.write(`K02 live task: ${page.url()}\n`);
   }
 });
 
@@ -225,7 +224,7 @@ test('Keycloak user without a catalog identity is denied', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByText('Keycloak', { exact: true })).toBeVisible();
 
-  await signInWithKeycloak(page, unknownIdentityCredentials());
+  await signInWithKeycloak(page, unknownIdentityCredentials(), false);
 
   await expect(page.getByText('Keycloak', { exact: true })).toBeVisible();
   await expect(

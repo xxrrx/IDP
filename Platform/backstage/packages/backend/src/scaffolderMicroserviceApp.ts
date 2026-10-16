@@ -13,6 +13,7 @@ import {
   SERVICE_RUNTIMES,
   validateMicroserviceInput,
 } from './scaffolderMicroserviceInput';
+import { PortalRegistry } from './portalRegistry';
 
 type Render = (options: {
   ctx: any;
@@ -27,6 +28,8 @@ export function createRenderMicroserviceAppAction(options: {
   sharedGitopsRepo?: string;
   dockerHubAccount?: string;
   gitopsUpdaterUrl?: string;
+  argocdPublicUrl?: string;
+  registry?: PortalRegistry;
 }): TemplateAction<MicroserviceInput> {
   return createTemplateAction({
     id: 'portal:microservice:render-app',
@@ -53,6 +56,25 @@ export function createRenderMicroserviceAppAction(options: {
     },
     async handler(ctx) {
       const input = validateMicroserviceInput(ctx.input);
+      if (options.registry) {
+        const identity = await options.registry.identity(ctx.user?.ref ?? '');
+        const project = await options.registry.authorizedProject(
+          identity,
+          input.appName,
+        );
+        if (
+          project.taskId !== ctx.task.id ||
+          project.catalogOwner !== input.owner.toLowerCase()
+        ) {
+          throw new InputError(
+            'Rendered app does not match the reserved project task',
+          );
+        }
+        await options.registry.configureProject(identity, input.appName, {
+          environment: input.environment,
+          services: input.services.map(service => service.name),
+        });
+      }
       if (
         !options.githubOwner ||
         !options.sharedGitopsRepo ||
@@ -84,6 +106,8 @@ export function createRenderMicroserviceAppAction(options: {
         gitopsUpdaterUrl:
           options.gitopsUpdaterUrl ??
           'https://backstage.example.test/api/gitops-updater/v1/images',
+        argocdPublicUrl:
+          options.argocdPublicUrl ?? 'https://argocd.example.test',
         services: input.services,
       };
       await options.render({

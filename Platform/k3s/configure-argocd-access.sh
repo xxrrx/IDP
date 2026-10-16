@@ -10,15 +10,14 @@ KUBE_SERVER=${KUBE_SERVER:-https://k3s:6443}
 k() { "$KUBECTL" --kubeconfig "$KUBECONFIG_PATH" --server "$KUBE_SERVER" "$@"; }
 
 [ -r "$ARGOCD_CLIENT_SECRET_FILE" ] || exit 2
-client_secret=$(cat "$ARGOCD_CLIENT_SECRET_FILE")
-jq -n --arg secret "$client_secret" '{stringData:{"oidc.keycloak.clientSecret":$secret}}' |
+jq -n --rawfile secret "$ARGOCD_CLIENT_SECRET_FILE" '{stringData:{"oidc.keycloak.clientSecret":($secret|rtrimstr("\n"))}}' |
   k -n argocd patch secret argocd-secret --type merge --patch-file /dev/stdin >/dev/null
 
 oidc_config=$(printf 'name: Keycloak\nissuer: %s\nclientID: argocd\nclientSecret: $oidc.keycloak.clientSecret\nrequestedScopes:\n  - openid\n  - profile\n  - email\n  - groups\n' "$KEYCLOAK_ISSUER")
 jq -n --arg url "$ARGOCD_PUBLIC_URL" --arg oidc "$oidc_config" \
   '{data:{url:$url,"oidc.config":$oidc}}' |
   k -n argocd patch configmap argocd-cm --type merge --patch-file /dev/stdin >/dev/null
-printf '%s\n' '{"data":{"policy.default":"role:none","policy.matchMode":"glob","scopes":"[groups]","policy.csv":"g, /platform-admins, role:admin\n"}}' |
+printf '%s\n' '{"data":{"policy.default":"role:none","policy.matchMode":"glob","scopes":"[groups]","policy.csv":"g, /platform-admins, role:readonly\ng, /platform-operators, role:admin\n"}}' |
   k -n argocd patch configmap argocd-rbac-cm --type merge --patch-file /dev/stdin >/dev/null
 k -n argocd rollout restart deployment argocd-server >/dev/null
 k -n argocd rollout status deployment argocd-server --timeout=3m

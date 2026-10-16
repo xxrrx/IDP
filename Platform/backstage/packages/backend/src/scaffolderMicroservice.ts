@@ -16,6 +16,8 @@ import {
   GithubSharedGitopsClient,
 } from './scaffolderSharedGitops';
 import { createRetryingCatalogRegisterAction } from './scaffolderCatalogRegister';
+import { portalRegistryRef } from './portalRegistry';
+import { guardProjectAction } from './portalProjectGuard';
 
 export default createBackendModule({
   pluginId: 'scaffolder',
@@ -27,8 +29,17 @@ export default createBackendModule({
         reader: coreServices.urlReader,
         catalog: catalogServiceRef,
         scaffolderActions: scaffolderActionsExtensionPoint,
+        registry: portalRegistryRef,
+        auth: coreServices.auth,
       },
-      async init({ config, reader, catalog, scaffolderActions }) {
+      async init({
+        config,
+        reader,
+        catalog,
+        scaffolderActions,
+        registry,
+        auth,
+      }) {
         const render = createWorkspaceRender(
           ScmIntegrations.fromConfig(config),
           reader,
@@ -36,6 +47,7 @@ export default createBackendModule({
         const gitopsToken = config.getOptionalString('scaffolder.gitops.token');
         scaffolderActions.addActions(
           createRenderMicroserviceAppAction({
+            registry,
             render,
             githubOwner: config.getOptionalString(
               'scaffolder.github.centralOwner',
@@ -48,32 +60,51 @@ export default createBackendModule({
             ),
             gitopsUpdaterUrl:
               config.getOptionalString('scaffolder.gitops.updaterUrl') ??
-              `${config.getString('backend.baseUrl')}/api/gitops-updater/v1/images`,
-          }),
-          createRenderMicroserviceGitopsAction({
-            dockerHubAccount: config.getOptionalString(
-              'scaffolder.dockerHub.account',
+              `${config.getString(
+                'backend.baseUrl',
+              )}/api/gitops-updater/v1/images`,
+            argocdPublicUrl: config.getOptionalString(
+              'scaffolder.argocd.publicUrl',
             ),
           }),
-          createReserveSharedGitopsPathAction({
-            owner: config.getOptionalString('scaffolder.github.centralOwner'),
-            repository: config.getOptionalString(
-              'scaffolder.gitops.repository',
-            ),
-            branch:
-              config.getOptionalString('scaffolder.gitops.branch') ?? 'main',
-            client: gitopsToken
-              ? new GithubSharedGitopsClient(gitopsToken)
-              : undefined,
-            token: gitopsToken,
-          }),
-          createRetryingCatalogRegisterAction({
-            catalog,
-            integrations: ScmIntegrations.fromConfig(config),
-            centralOwner: config.getOptionalString(
-              'scaffolder.github.centralOwner',
-            ),
-          }),
+          guardProjectAction(
+            createRenderMicroserviceGitopsAction({
+              dockerHubAccount: config.getOptionalString(
+                'scaffolder.dockerHub.account',
+              ),
+            }),
+            registry,
+            'appName',
+          ),
+          guardProjectAction(
+            createReserveSharedGitopsPathAction({
+              registry,
+              owner: config.getOptionalString('scaffolder.github.centralOwner'),
+              repository: config.getOptionalString(
+                'scaffolder.gitops.repository',
+              ),
+              branch:
+                config.getOptionalString('scaffolder.gitops.branch') ?? 'main',
+              client: gitopsToken
+                ? new GithubSharedGitopsClient(gitopsToken)
+                : undefined,
+              token: gitopsToken,
+            }),
+            registry,
+            'appName',
+          ),
+          guardProjectAction(
+            createRetryingCatalogRegisterAction({
+              serviceCredentials: () => auth.getOwnServiceCredentials(),
+              catalog,
+              integrations: ScmIntegrations.fromConfig(config),
+              centralOwner: config.getOptionalString(
+                'scaffolder.github.centralOwner',
+              ),
+            }),
+            registry,
+            'repositoryName',
+          ),
         );
       },
     });

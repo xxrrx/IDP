@@ -10,6 +10,7 @@ import {
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
 
 import { DNS_NAME_PATTERN } from './scaffolderMicroserviceInput';
+import { PortalRegistry } from './portalRegistry';
 
 export type GitopsFile = { path: string; content: string };
 export type GitopsHead = { commitSha: string; treeSha: string };
@@ -262,6 +263,7 @@ export function createReserveSharedGitopsPathAction(options: {
   client?: SharedGitopsClient;
   token?: string;
   maxAttempts?: number;
+  registry?: PortalRegistry;
 }) {
   return createTemplateAction({
     id: 'portal:microservice:reserve-gitops-path',
@@ -363,6 +365,18 @@ export function createReserveSharedGitopsPathAction(options: {
         throw new InputError(
           'Verified application repository identity does not match the request',
         );
+      }
+      if (options.registry) {
+        const identity = await options.registry.identity(actorRef);
+        const project = await options.registry.authorizedProject(
+          identity,
+          ctx.input.appName,
+        );
+        await options.registry.configureProject(identity, ctx.input.appName, {
+          appRepoId: appRepository.id,
+          environment: project.environment,
+          services: project.services,
+        });
       }
       const marker: GitopsFile = {
         path: `${gitopsPath}/.portal-ownership.json`,

@@ -27,6 +27,7 @@
     "@backstage/plugin-app-visualizer": "^0.2.8",
     "@backstage/plugin-auth": "^0.1.12",
     "@backstage/plugin-catalog": "^2.0.9",
+    "@backstage/plugin-catalog-react": "^3.2.3",
     "@backstage/plugin-catalog-graph": "^0.6.8",
     "@backstage/plugin-catalog-import": "^0.13.18",
     "@backstage/plugin-home": "^0.9.10",

@@ -11,7 +11,10 @@ RUN apt-get update && \
     corepack prepare yarn@1.22.22 --activate
 
 WORKDIR /app
-COPY . .
+COPY package.json yarn.lock backstage.json ./
+COPY packages/app/package.json ./packages/app/package.json
+COPY packages/backend/package.json ./packages/backend/package.json
+COPY plugins ./plugins
 
 ARG FRONTEND_URL=http://localhost:7007
 ARG BACKEND_URL=http://localhost:7007
@@ -21,6 +24,7 @@ ENV FRONTEND_URL=${FRONTEND_URL} \
 
 RUN --mount=type=cache,target=/usr/local/share/.cache/yarn,sharing=locked \
     yarn install --frozen-lockfile --non-interactive --network-timeout 300000
+COPY . .
 RUN yarn tsc
 RUN yarn build:backend --config /app/app-config.yaml --config /app/app-config.compose.yaml
 

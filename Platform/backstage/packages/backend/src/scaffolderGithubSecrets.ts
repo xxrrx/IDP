@@ -329,18 +329,15 @@ export function createProvisionGithubActionsSecretsAction(
         new GithubActionsSecretsApiClient(options.githubToken ?? '');
       const encrypt = options.encrypt ?? encryptGithubSecret;
       const repositoryUrl = `https://github.com/${owner}/${repository}`;
-      const recoveryError = (phase: string, action: string, error: unknown) =>
-        new Error(
-          `Secret provisioning failed (taskId=${
-            ctx.task.id
-          }, phase=${phase}, repository=${repositoryUrl}). ${action}. Failure category: ${
-            (error as { status?: number } | undefined)?.status
-              ? `HTTP ${(error as { status: number }).status}`
-              : error instanceof InputError
-              ? 'input'
-              : 'backend-or-network'
-          }`,
+      const recoveryError = (phase: string, action: string, error: unknown) => {
+        let category = 'backend-or-network';
+        if (error instanceof InputError) category = 'input';
+        const status = (error as { status?: number } | undefined)?.status;
+        if (status) category = `HTTP ${status}`;
+        return new Error(
+          `Secret provisioning failed (taskId=${ctx.task.id}, phase=${phase}, repository=${repositoryUrl}). ${action}. Failure category: ${category}`,
         );
+      };
       try {
         await client.validateProvisionTarget(owner, repository, catalogOwner);
       } catch (error) {

@@ -7,8 +7,10 @@
  */
 
 import { createBackend } from '@backstage/backend-defaults';
+import { portalRegistryFactory } from './portalRegistry';
 
 const backend = createBackend();
+backend.add(portalRegistryFactory);
 
 backend.add(import('@backstage/plugin-app-backend'));
 backend.add(import('@backstage/plugin-proxy-backend'));
@@ -18,6 +20,7 @@ backend.add(import('@backstage/plugin-scaffolder-backend'));
 backend.add(import('./scaffolderCentralGithub'));
 backend.add(import('./scaffolderMicroservice'));
 backend.add(import('./gitopsImageUpdaterPlugin'));
+backend.add(import('./aiOpsPlugin'));
 backend.add(
   import('@backstage/plugin-scaffolder-backend-module-notifications'),
 );
@@ -27,7 +30,7 @@ backend.add(import('@backstage/plugin-techdocs-backend'));
 
 // auth plugin
 backend.add(import('@backstage/plugin-auth-backend'));
-backend.add(import('@backstage/plugin-auth-backend-module-oidc-provider'));
+backend.add(import('./portalIdentity'));
 
 // catalog plugin
 backend.add(import('@backstage/plugin-catalog-backend'));

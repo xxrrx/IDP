@@ -25,6 +25,7 @@ type CatalogRegisterOptions = {
   attempts?: number;
   sleep?: (milliseconds: number) => Promise<void>;
   centralOwner?: string;
+  serviceCredentials?: () => Promise<unknown>;
 };
 
 function authorizeActor(
@@ -133,7 +134,9 @@ export function createRetryingCatalogRegisterAction(
         base: ctx.input.repoContentsUrl,
         url: ctx.input.catalogInfoPath,
       });
-      const credentials = await ctx.getInitiatorCredentials();
+      const credentials = options.serviceCredentials
+        ? await options.serviceCredentials()
+        : await ctx.getInitiatorCredentials();
       const requestOptions = { credentials };
       const attempts = options.attempts ?? 4;
       const sleep =

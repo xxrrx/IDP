@@ -6,6 +6,7 @@ import {
 import {
   coreServices,
   createBackendModule,
+  LoggerService,
 } from '@backstage/backend-plugin-api';
 import { InputError } from '@backstage/errors';
 import {
@@ -21,16 +22,81 @@ import {
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createProvisionGithubActionsSecretsAction } from './scaffolderGithubSecrets';
+import { PortalRegistry, portalRegistryRef } from './portalRegistry';
+import { guardProjectAction } from './portalProjectGuard';
 
 const OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const REPOSITORY_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
+
+function redactedPublishLogger(
+  logger: LoggerService,
+  token: string,
+): LoggerService {
+  const clean = (value: unknown, depth = 0): any => {
+    if (typeof value === 'string')
+      return value
+        .split(token)
+        .join('[REDACTED]')
+        .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/g, '$1[REDACTED]@')
+        .replace(/Bearer\s+[^\s,"'}]+/gi, 'Bearer [REDACTED]');
+    if (value instanceof Error) return { message: clean(value.message) };
+    if (!value || typeof value !== 'object') return value;
+    if (depth > 3) return '[truncated]';
+    if (Array.isArray(value))
+      return value.slice(0, 20).map(v => clean(v, depth + 1));
+    return Object.fromEntries(
+      Object.entries(value).map(([key, v]) => [key, clean(v, depth + 1)]),
+    );
+  };
+  return {
+    info: (message, metadata) => logger.info(clean(message), clean(metadata)),
+    warn: (message, metadata) => logger.warn(clean(message), clean(metadata)),
+    error: (message, metadata) => logger.error(clean(message), clean(metadata)),
+    debug: (message, metadata) => logger.debug(clean(message), clean(metadata)),
+    child: metadata =>
+      redactedPublishLogger(logger.child(clean(metadata)), token),
+  };
+}
 
 export type CentralGithubTargetOptions = {
   centralOwner?: string;
   credentialConfigured: boolean;
   githubToken?: string;
   existingRepositoryClient?: ExistingAppRepositoryClient;
+  registry?: PortalRegistry;
+  credentialCheck?: () => Promise<void>;
 };
+
+/** Never propagate remote response bodies, URLs containing credentials, or raw git errors. */
+export async function checkCentralGithubCredential(
+  token: string,
+  request: typeof fetch = fetch,
+) {
+  let response: Response;
+  try {
+    response = await request('https://api.github.com/user', {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${token}`,
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    throw new InputError(
+      'Central GitHub credential validation failed: network or timeout; contact the platform administrator',
+    );
+  }
+  if (!response.ok) {
+    let category = `HTTP ${response.status}`;
+    if (response.status === 401)
+      category = 'missing, invalid or expired credential';
+    if (response.status === 403)
+      category = 'permission denied or API rate limit';
+    throw new InputError(
+      `Central GitHub credential validation failed: ${category}; contact the platform administrator`,
+    );
+  }
+}
 
 export interface ExistingAppRepositoryClient {
   inspect(
@@ -212,6 +278,18 @@ export function guardCentralGithubPublishAction(
         (options.githubToken
           ? new GithubExistingAppRepositoryClient(options.githubToken)
           : undefined);
+      if (options.credentialCheck) await options.credentialCheck();
+      if (options.registry) {
+        const identity = await options.registry.identity(actorRef);
+        const project = await options.registry.authorizedProject(
+          identity,
+          repositoryValues[0],
+        );
+        if (project.taskId !== ctx.task.id)
+          throw new InputError(
+            'Project does not belong to this scaffolder task',
+          );
+      }
       const existing = await existingClient?.inspect(
         owner,
         repositoryValues[0],
@@ -269,7 +347,20 @@ export function guardCentralGithubPublishAction(
           }
         }
       }
-      await stockAction.handler(ctx);
+      try {
+        await stockAction.handler(
+          options.githubToken
+            ? {
+                ...ctx,
+                logger: redactedPublishLogger(ctx.logger, options.githubToken),
+              }
+            : ctx,
+        );
+      } catch {
+        throw new InputError(
+          `Central GitHub publication failed (taskId=${ctx.task.id}, repository=${owner}/${repositoryValues[0]}). Check backend credential permissions for repository creation, workflow files and branch rules, then retry the failed task`,
+        );
+      }
     },
   };
 }
@@ -351,6 +442,22 @@ export function createCentralGithubTargetAction(
         throw new InputError('Invalid GitHub repository name');
       }
 
+      if (options.credentialCheck) await options.credentialCheck();
+      if (options.registry) {
+        const identity = await options.registry.identity(actorRef);
+        const project = await options.registry.reserve(identity, {
+          appName: repositoryName,
+          catalogOwner,
+          taskId: ctx.task.id,
+        });
+        ctx.logger.info('Reserved audited project identity', {
+          projectId: project.projectId,
+          actorEntityRef: actorRef,
+          taskId: ctx.task.id,
+          timestamp: project.createdAt,
+        });
+      }
+
       ctx.output(
         'repoUrl',
         `github.com?owner=${encodeURIComponent(
@@ -378,9 +485,10 @@ export default createBackendModule({
     reg.registerInit({
       deps: {
         config: coreServices.rootConfig,
+        registry: portalRegistryRef,
         scaffolderActions: scaffolderActionsExtensionPoint,
       },
-      async init({ config, scaffolderActions }) {
+      async init({ config, scaffolderActions, registry }) {
         const githubIntegrations =
           config.getOptionalConfigArray('integrations.github') ?? [];
         const githubDotCom = githubIntegrations.find(
@@ -397,6 +505,11 @@ export default createBackendModule({
             githubDotCom?.getOptionalString('token')?.trim(),
           ),
           githubToken: githubDotCom?.getOptionalString('token'),
+          registry,
+          credentialCheck: () =>
+            checkCentralGithubCredential(
+              githubDotCom?.getOptionalString('token') ?? '',
+            ),
         };
         const integrations = ScmIntegrations.fromConfig(config);
         const githubCredentialsProvider =
@@ -404,16 +517,20 @@ export default createBackendModule({
 
         scaffolderActions.addActions(
           createCentralGithubTargetAction(options),
-          createProvisionGithubActionsSecretsAction({
-            centralOwner: options.centralOwner,
-            githubToken: githubDotCom?.getOptionalString('token'),
-            dockerHubUsername: config.getOptionalString(
-              'scaffolder.dockerHub.account',
-            ),
-            dockerHubToken: config.getOptionalString(
-              'scaffolder.dockerHub.token',
-            ),
-          }),
+          guardProjectAction(
+            createProvisionGithubActionsSecretsAction({
+              centralOwner: options.centralOwner,
+              githubToken: githubDotCom?.getOptionalString('token'),
+              dockerHubUsername: config.getOptionalString(
+                'scaffolder.dockerHub.account',
+              ),
+              dockerHubToken: config.getOptionalString(
+                'scaffolder.dockerHub.token',
+              ),
+            }),
+            registry,
+            'repositoryName',
+          ),
           guardCentralGithubPublishAction(
             createPublishGithubAction({
               integrations,

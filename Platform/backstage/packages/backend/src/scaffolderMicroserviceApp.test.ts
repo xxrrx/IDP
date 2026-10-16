@@ -205,6 +205,11 @@ describe('portal:microservice:render-app', () => {
       await expect(
         readFile(path.join(outputRoot, 'orders/app/catalog-info.yaml'), 'utf8'),
       ).resolves.toContain('central-platform/orders');
+      await expect(
+        readFile(path.join(outputRoot, 'orders/app/catalog-info.yaml'), 'utf8'),
+      ).resolves.toContain(
+        'https://argocd.example.test/#/applications/argocd/orders',
+      );
       const workflow = await readFile(
         path.join(outputRoot, 'orders/app/.github/workflows/ci.yaml'),
         'utf8',

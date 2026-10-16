@@ -32,7 +32,17 @@ auth:
         prompt: auto
         signIn:
           resolvers:
-            - resolver: emailMatchingUserEntityProfileEmail
+            - resolver: portalCatalogIdentity
+
+portal:
+  identity:
+    issuer: ${FRONTEND_URL}/realms/backstage
+
+aiOps:
+  prometheusUrl: http://prometheus:9090
+  lokiUrl: http://loki:3100
+  ollamaUrl: http://ollama:11434
+  model: qwen2.5:1.5b
 
 catalog:
   locations:

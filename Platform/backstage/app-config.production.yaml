@@ -39,7 +39,11 @@ auth:
         prompt: auto
         signIn:
           resolvers:
-            - resolver: emailMatchingUserEntityProfileEmail
+            - resolver: portalCatalogIdentity
+
+portal:
+  identity:
+    issuer: ${PORTAL_OIDC_ISSUER}
 
 catalog:
   # Overrides the default list locations from app-config.yaml as these contain example data.

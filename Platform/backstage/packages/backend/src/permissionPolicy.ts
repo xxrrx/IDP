@@ -64,6 +64,14 @@ export class PortalPermissionPolicy implements PermissionPolicy {
 
     if (request.permission.name === taskCreatePermission.name)
       return { result: AuthorizeResult.ALLOW };
+    // Kubernetes resource endpoints resolve the requested entity through the
+    // caller's catalog credentials. Catalog visibility is project-scoped; the
+    // arbitrary Kubernetes proxy remains denied below.
+    if (
+      request.permission.name === 'kubernetes.clusters.read' ||
+      request.permission.name === 'kubernetes.resources.read'
+    )
+      return { result: identity ? AuthorizeResult.ALLOW : AuthorizeResult.DENY };
     if (isResourcePermission(request.permission, 'catalog-entity')) {
       if (request.permission.name !== 'catalog.entity.read')
         return { result: AuthorizeResult.DENY };

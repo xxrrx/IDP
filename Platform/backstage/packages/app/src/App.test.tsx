@@ -1,7 +1,12 @@
 import { render, waitFor } from '@testing-library/react';
-import App from './App';
+import kubernetesPlugin from '@backstage/plugin-kubernetes/alpha';
+import App, { appFeatures } from './App';
 
 describe('App', () => {
+  it('registers Kubernetes deployment status on catalog entities', () => {
+    expect(appFeatures).toContain(kubernetesPlugin);
+  });
+
   it('should render', async () => {
     process.env = {
       NODE_ENV: 'test',

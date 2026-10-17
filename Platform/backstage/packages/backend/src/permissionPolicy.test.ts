@@ -1,6 +1,7 @@
 import { AuthorizeResult } from '@backstage/plugin-permission-common';
 import { PolicyQueryUser } from '@backstage/plugin-permission-node';
 import { taskCreatePermission } from '@backstage/plugin-scaffolder-common/alpha';
+import { PortalRegistry } from './portalRegistry';
 
 import { PortalPermissionPolicy } from './permissionPolicy';
 
@@ -19,6 +20,33 @@ function user(
 }
 
 describe('PortalPermissionPolicy', () => {
+  it('allows Kubernetes reads only for a bound identity and denies its proxy', async () => {
+    const registry = {
+      identity: async (ref: string) =>
+        ref === 'user:default/k05-user-a'
+          ? { entityRef: ref, issuer: 'issuer', subject: 'subject', isAdmin: false }
+          : undefined,
+    } as PortalRegistry;
+    const boundPolicy = new PortalPermissionPolicy(registry);
+    for (const name of [
+      'kubernetes.clusters.read',
+      'kubernetes.resources.read',
+    ]) {
+      const permission = { name, attributes: { action: 'read' } } as any;
+      await expect(
+        boundPolicy.handle({ permission }, user('user:default/k05-user-a')),
+      ).resolves.toEqual({ result: AuthorizeResult.ALLOW });
+      await expect(
+        boundPolicy.handle({ permission }, user('user:default/k05-user-b')),
+      ).resolves.toEqual({ result: AuthorizeResult.DENY });
+    }
+    await expect(
+      boundPolicy.handle(
+        { permission: { name: 'kubernetes.proxy', attributes: { action: 'read' } } as any },
+        user('user:default/k05-user-a'),
+      ),
+    ).resolves.toEqual({ result: AuthorizeResult.DENY });
+  });
   it('denies anonymous task creation', async () => {
     await expect(
       policy.handle({ permission: taskCreatePermission }),

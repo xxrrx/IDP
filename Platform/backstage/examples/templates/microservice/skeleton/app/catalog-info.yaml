@@ -6,6 +6,8 @@ metadata:
   annotations:
     github.com/project-slug: ${{ values.githubOwner }}/${{ values.appRepo }}
     backstage.io/kubernetes-id: ${{ values.appName }}
+    backstage.io/kubernetes-namespace: demo-${{ values.appName }}
+    backstage.io/kubernetes-label-selector: app.kubernetes.io/part-of=${{ values.appName }}
   links:
     - title: Application repository
       url: https://github.com/${{ values.githubOwner }}/${{ values.appRepo }}

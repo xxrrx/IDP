@@ -110,6 +110,26 @@ assert_existing_ownership
 k create namespace "$NAMESPACE" --dry-run=client -o yaml | k apply -f -
 k label namespace "$NAMESPACE" app.kubernetes.io/part-of="$APP_NAME" --overwrite
 
+# If the Backstage observer has been installed, grant read-only access only to
+# this app namespace. The Role and ServiceAccount are provisioned separately.
+if k -n backstage-observer get serviceaccount backstage-reader >/dev/null 2>&1; then
+  k apply -f - <<EOF
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: backstage-demo-observer
+  namespace: $NAMESPACE
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: backstage-demo-observer
+subjects:
+  - kind: ServiceAccount
+    name: backstage-reader
+    namespace: backstage-observer
+EOF
+fi
+
 k apply -f - <<EOF
 apiVersion: v1
 kind: ResourceQuota

@@ -27,6 +27,26 @@ spec:
   memberOf: [backstage-users]
 ---
 apiVersion: backstage.io/v1alpha1
+kind: User
+metadata:
+  name: k05-user-a
+spec:
+  profile:
+    displayName: K05 User A
+    email: k05-user-a@local.test
+  memberOf: [backstage-users]
+---
+apiVersion: backstage.io/v1alpha1
+kind: User
+metadata:
+  name: k05-user-b
+spec:
+  profile:
+    displayName: K05 User B
+    email: k05-user-b@local.test
+  memberOf: [backstage-users]
+---
+apiVersion: backstage.io/v1alpha1
 kind: Group
 metadata:
   name: backstage-users

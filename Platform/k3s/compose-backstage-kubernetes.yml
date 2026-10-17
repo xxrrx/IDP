@@ -1,0 +1,15 @@
+services:
+  backstage:
+    command:
+      - node
+      - packages/backend
+      - --config
+      - app-config.yaml
+      - --config
+      - app-config.compose.yaml
+      - --config
+      - app-config.kubernetes.yaml
+    volumes:
+      - ./backstage/app-config.kubernetes.yaml:/app/app-config.kubernetes.yaml:ro
+      - ./.secrets/backstage-k3s-observer-token:/run/secrets/backstage-k3s-observer-token:ro
+      - ./.secrets/backstage-k3s-server-ca.crt:/run/secrets/backstage-k3s-server-ca.crt:ro

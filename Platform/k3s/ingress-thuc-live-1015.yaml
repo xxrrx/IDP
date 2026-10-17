@@ -1,0 +1,20 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: thuc-live-1015-api
+  namespace: demo-thuc-live-1015
+  annotations:
+    portal.internal/exposure: public
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: thuc-live-1015.161.97.177.77.nip.io
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: thuc-live-1015-api
+                port:
+                  number: 80

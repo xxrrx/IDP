@@ -27,6 +27,10 @@ k03live-1014b.{$PUBLIC_TOOLS_DOMAIN} {
     reverse_proxy k3s:30081
 }
 
+thuc-live-1015.{$PUBLIC_TOOLS_DOMAIN} {
+    reverse_proxy k3s:30081
+}
+
 prometheus.{$PUBLIC_TOOLS_DOMAIN} {
     basic_auth {
         {$MONITORING_USER} {$MONITORING_PASSWORD_HASH}

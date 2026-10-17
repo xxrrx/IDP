@@ -23,14 +23,6 @@ argocd.{$PUBLIC_TOOLS_DOMAIN} {
     }
 }
 
-k03live-1014b.{$PUBLIC_TOOLS_DOMAIN} {
-    reverse_proxy k3s:30081
-}
-
-thuc-live-1015.{$PUBLIC_TOOLS_DOMAIN} {
-    reverse_proxy k3s:30081
-}
-
 prometheus.{$PUBLIC_TOOLS_DOMAIN} {
     basic_auth {
         {$MONITORING_USER} {$MONITORING_PASSWORD_HASH}
@@ -55,6 +47,9 @@ alertmanager.{$PUBLIC_TOOLS_DOMAIN} {
     @keycloak path /realms/* /resources/*
     handle @keycloak {
         reverse_proxy keycloak:8080
+    }
+    handle /apps/* {
+        reverse_proxy k3s:30081
     }
     handle {
         reverse_proxy backstage:7007

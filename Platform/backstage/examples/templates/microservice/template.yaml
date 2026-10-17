@@ -73,6 +73,13 @@ spec:
                 type: string
                 enum: [nodejs, python, java]
                 enumNames: [Node.js, Python, Java]
+              exposure:
+                title: HTTP exposure
+                description: Auto exposes the service named api and keeps other services internal. Public exposes this service at /apps/<app>/<service>/ on the portal host.
+                type: string
+                default: auto
+                enum: [auto, public, internal]
+                enumNames: [Auto, Public, Internal]
         environment:
           title: Environment
           type: string
@@ -155,6 +162,10 @@ spec:
           shared GitOps path reserved; catalog component registered as
           `${{ steps['register'].output.entityRef }}`
           (`${{ steps['register'].output.registrationState }}`).
+      - title: Public API URLs
+        content: >-
+          `${{ steps['render-gitops'].output.publicUrls }}`. URLs work after
+          initial images exist and the Argo CD application is bootstrapped.
       - title: Retry and recovery
         content: >-
           If a later step fails, retry the failed Backstage task from its checkpoint.

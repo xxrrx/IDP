@@ -14,6 +14,7 @@ const DOCKER_HUB_ACCOUNT_PATTERN = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 
 export type MicroserviceGitopsOptions = {
   dockerHubAccount?: string;
+  publicBaseUrl?: string;
 };
 
 function safeWorkspacePath(workspacePath: string, childPath: string) {
@@ -110,6 +111,47 @@ spec:
 `;
 }
 
+function publicRouteYaml(
+  appName: string,
+  serviceName: string,
+  namespace: string,
+) {
+  const workloadName = `${appName}-${serviceName}`;
+  const middlewareName = `${serviceName}-strip`;
+  const prefix = `/apps/${appName}/${serviceName}`;
+  return `apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: ${middlewareName}
+  namespace: ${namespace}
+spec:
+  stripPrefix:
+    prefixes:
+      - ${prefix}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${workloadName}
+  namespace: ${namespace}
+  annotations:
+    portal.internal/exposure: public
+    traefik.ingress.kubernetes.io/router.middlewares: ${namespace}-${middlewareName}@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - path: ${prefix}
+            pathType: Prefix
+            backend:
+              service:
+                name: ${workloadName}
+                port:
+                  number: 80
+`;
+}
+
 export function createRenderMicroserviceGitopsAction(
   options: MicroserviceGitopsOptions,
 ) {
@@ -131,6 +173,7 @@ export function createRenderMicroserviceGitopsAction(
                 name: z.string().min(2).max(40),
                 description: z.string().min(3).max(200),
                 runtime: z.enum(SERVICE_RUNTIMES),
+                exposure: z.enum(['auto', 'public', 'internal']).optional(),
               }),
             )
             .min(1),
@@ -141,6 +184,7 @@ export function createRenderMicroserviceGitopsAction(
         namespace: z => z.string(),
         imageUpdateFiles: z => z.array(z.string()),
         initialImagesReady: z => z.boolean(),
+        publicUrls: z => z.string(),
       },
     },
     async handler(ctx) {
@@ -165,6 +209,20 @@ export function createRenderMicroserviceGitopsAction(
       const namespace = `demo-${parsed.appName}`;
       const resources: string[] = [];
       const imageUpdateFiles: string[] = [];
+      const publicServices = parsed.services.filter(
+        service =>
+          service.exposure === 'public' ||
+          (service.exposure !== 'internal' && service.name === 'api'),
+      );
+      const publicBaseUrl = options.publicBaseUrl?.replace(/\/$/, '');
+      if (
+        publicServices.length &&
+        (!publicBaseUrl || !/^https?:\/\/[^/]+$/.test(publicBaseUrl))
+      ) {
+        throw new InputError(
+          'Public portal base URL is not configured correctly',
+        );
+      }
 
       for (const service of parsed.services) {
         if (`${parsed.appName}-${service.name}`.length > 63) {
@@ -206,8 +264,18 @@ export function createRenderMicroserviceGitopsAction(
           ),
           writeFile(
             resolve(serviceRoot, 'kustomization.yaml'),
-            `apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - deployment.yaml\n  - service.yaml\n`,
+            `apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - deployment.yaml\n  - service.yaml\n${
+              publicServices.includes(service) ? '  - public-route.yaml\n' : ''
+            }`,
           ),
+          ...(publicServices.includes(service)
+            ? [
+                writeFile(
+                  resolve(serviceRoot, 'public-route.yaml'),
+                  publicRouteYaml(parsed.appName, service.name, namespace),
+                ),
+              ]
+            : []),
         ]);
         resources.push(`  - ${serviceRelativePath}`);
         imageUpdateFiles.push(
@@ -228,7 +296,16 @@ export function createRenderMicroserviceGitopsAction(
             parsed.appName
           }\n\nThis directory is the only path owned by **${
             parsed.appName
-          }** in the shared GitOps repository. All services deploy to \`${namespace}\`.\n\nThe generated \`:bootstrap\` image references are reservations, not proof that images exist. Do not create or enable the Argo CD Application until every service image has been built and pushed. K04 then changes only \`spec.template.spec.containers[0].image\` in the matching service's \`deployment.yaml\` to its immutable source-SHA image.\n\nExpected initial images:\n${parsed.services
+          }** in the shared GitOps repository. All services deploy to \`${namespace}\`.\n\nPublic HTTP routes (available after Argo CD sync):\n${
+            publicServices.length
+              ? publicServices
+                  .map(
+                    service =>
+                      `- ${publicBaseUrl}/apps/${parsed.appName}/${service.name}/health`,
+                  )
+                  .join('\n')
+              : '- None; all services are internal.'
+          }\n\nThe generated \`:bootstrap\` image references are reservations, not proof that images exist. Do not create or enable the Argo CD Application until every service image has been built and pushed. K04 then changes only \`spec.template.spec.containers[0].image\` in the matching service's \`deployment.yaml\` to its immutable source-SHA image.\n\nExpected initial images:\n${parsed.services
             .map(
               service =>
                 `- \`docker.io/${dockerHubAccount}/${parsed.appName}-${service.name}:<source-sha>\``,
@@ -241,6 +318,17 @@ export function createRenderMicroserviceGitopsAction(
       ctx.output('namespace', namespace);
       ctx.output('imageUpdateFiles', imageUpdateFiles);
       ctx.output('initialImagesReady', false);
+      ctx.output(
+        'publicUrls',
+        publicServices.length
+          ? publicServices
+              .map(
+                service =>
+                  `${publicBaseUrl}/apps/${parsed.appName}/${service.name}/health`,
+              )
+              .join(', ')
+          : 'No public services selected',
+      );
       ctx.logger.info('Rendered shared GitOps app path', {
         taskId: ctx.task.id,
         appName: parsed.appName,

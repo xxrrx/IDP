@@ -72,6 +72,7 @@ export default createBackendModule({
               dockerHubAccount: config.getOptionalString(
                 'scaffolder.dockerHub.account',
               ),
+              publicBaseUrl: config.getString('app.baseUrl'),
             }),
             registry,
             'appName',

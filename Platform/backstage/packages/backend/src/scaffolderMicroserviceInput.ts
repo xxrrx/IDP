@@ -13,6 +13,7 @@ export type MicroserviceInput = {
     name: string;
     description: string;
     runtime: (typeof SERVICE_RUNTIMES)[number];
+    exposure?: 'auto' | 'public' | 'internal';
   }>;
 };
 
@@ -48,6 +49,12 @@ export function parseMicroserviceInput<
     }
     if (!SERVICE_RUNTIMES.includes(service.runtime)) {
       throw new InputError(`Runtime '${service.runtime}' is not supported`);
+    }
+    if (
+      service.exposure !== undefined &&
+      !['auto', 'public', 'internal'].includes(service.exposure)
+    ) {
+      throw new InputError(`Exposure for '${service.name}' is invalid`);
     }
   }
   return input;

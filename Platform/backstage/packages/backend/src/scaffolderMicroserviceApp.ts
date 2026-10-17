@@ -49,6 +49,7 @@ export function createRenderMicroserviceAppAction(options: {
                 name: z.string().min(2).max(40),
                 description: z.string().min(3).max(200),
                 runtime: z.enum(SERVICE_RUNTIMES),
+                exposure: z.enum(['auto', 'public', 'internal']).optional(),
               }),
             )
             .min(1),

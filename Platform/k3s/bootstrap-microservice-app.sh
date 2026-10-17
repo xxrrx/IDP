@@ -200,6 +200,10 @@ spec:
       kind: Deployment
     - group: ""
       kind: Service
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: traefik.io
+      kind: Middleware
   roles:
     - name: reader
       description: Read only access for this application

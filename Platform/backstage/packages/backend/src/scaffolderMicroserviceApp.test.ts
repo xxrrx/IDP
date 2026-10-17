@@ -147,6 +147,7 @@ describe('portal:microservice:render-app', () => {
     }) as unknown as TemplateAction;
     const gitopsAction = createRenderMicroserviceGitopsAction({
       dockerHubAccount: 'platform-images',
+      publicBaseUrl: 'https://161.97.177.77',
     }) as unknown as TemplateAction;
     const apps = [
       baseInput,

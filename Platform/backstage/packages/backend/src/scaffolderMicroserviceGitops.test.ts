@@ -11,6 +11,7 @@ async function runAction(overrides: Record<string, unknown> = {}) {
   const output: Record<string, unknown> = {};
   const action = createRenderMicroserviceGitopsAction({
     dockerHubAccount: 'platform-images',
+    publicBaseUrl: 'https://161.97.177.77',
   }) as unknown as TemplateAction;
   await action.handler({
     workspacePath,
@@ -61,6 +62,16 @@ describe('portal:microservice:render-gitops', () => {
       expect(deployment).toContain('path: /health');
       expect(deployment).toContain('containerPort: 8080');
     }
+    const publicRoute = await readFile(
+      join(appRoot, 'services/api/public-route.yaml'),
+      'utf8',
+    );
+    expect(publicRoute).toContain('path: /apps/orders/api');
+    expect(publicRoute).toContain('name: orders-api');
+    expect(publicRoute).toContain('demo-orders-api-strip@kubernetescrd');
+    await expect(
+      readdir(join(appRoot, 'services/worker')),
+    ).resolves.not.toContain('public-route.yaml');
 
     expect(output).toEqual({
       gitopsPath: 'apps/orders',
@@ -70,6 +81,7 @@ describe('portal:microservice:render-gitops', () => {
         'apps/orders/services/worker/deployment.yaml',
       ],
       initialImagesReady: false,
+      publicUrls: 'https://161.97.177.77/apps/orders/api/health',
     });
   });
 
@@ -90,6 +102,7 @@ describe('portal:microservice:render-gitops', () => {
     await mkdir(join(workspacePath, 'gitops/apps/orders'), { recursive: true });
     const action = createRenderMicroserviceGitopsAction({
       dockerHubAccount: 'platform-images',
+      publicBaseUrl: 'https://161.97.177.77',
     }) as unknown as TemplateAction;
 
     await expect(
@@ -134,6 +147,35 @@ describe('portal:microservice:render-gitops', () => {
         ],
       }),
     ).rejects.toThrow(/unique|Duplicate/i);
+  });
+
+  it('lets the creator keep api internal and expose a differently named HTTP service', async () => {
+    const { workspacePath, output } = await runAction({
+      services: [
+        {
+          name: 'api',
+          description: 'Private API',
+          runtime: 'nodejs',
+          exposure: 'internal',
+        },
+        {
+          name: 'web',
+          description: 'Public HTTP service',
+          runtime: 'python',
+          exposure: 'public',
+        },
+      ],
+    });
+    const appRoot = join(workspacePath, 'gitops/apps/orders/services');
+    await expect(readdir(join(appRoot, 'api'))).resolves.not.toContain(
+      'public-route.yaml',
+    );
+    await expect(readdir(join(appRoot, 'web'))).resolves.toContain(
+      'public-route.yaml',
+    );
+    expect(output.publicUrls).toBe(
+      'https://161.97.177.77/apps/orders/web/health',
+    );
   });
 
   it('fails closed when the shared image account is missing', async () => {

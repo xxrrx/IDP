@@ -6,6 +6,9 @@ script="$root/Platform/k3s/provision-argocd-project-reader.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 creator=11111111-2222-3333-4444-555555555555
+umask 077
+printf password > "$tmp/admin-password"
+printf '{"appName":"test-app","issuer":"https://keycloak.test/realms/backstage","createdBySub":"%s","state":"access-pending"}\n' "$creator" > "$tmp/project.json"
 
 cat > "$tmp/kubectl" <<'EOF'
 #!/bin/sh
@@ -52,10 +55,12 @@ EOF
 chmod +x "$tmp/kubectl" "$tmp/curl" "$script"
 
 run() {
-  APP_NAME=test-app CREATOR_SUB="$creator" \
+  record_file=${PORTAL_PROJECT_RECORD_FILE:-$tmp/project.json}
+  APP_NAME=test-app PORTAL_PROJECT_RECORD_FILE="$record_file" \
   KEYCLOAK_BASE_URL=https://keycloak.test KEYCLOAK_REALM=backstage \
+  KEYCLOAK_ISSUER=https://keycloak.test/realms/backstage \
   KEYCLOAK_ADMIN_REALM=master KEYCLOAK_ADMIN_CLIENT_ID=admin-cli \
-  KEYCLOAK_ADMIN_USERNAME=admin KEYCLOAK_ADMIN_PASSWORD=synthetic \
+  KEYCLOAK_ADMIN_USERNAME=admin KEYCLOAK_ADMIN_PASSWORD_FILE="$tmp/admin-password" \
   KUBECTL="$tmp/kubectl" CURL="$tmp/curl" TEST_STATE="$tmp" "$script"
 }
 
@@ -70,14 +75,40 @@ if BAD_ROLE=true run >"$tmp/bad.out" 2>&1; then
 fi
 grep -q 'exact creator group' "$tmp/bad.out"
 
-if APP_NAME=test-app CREATOR_SUB=not-a-subject \
+printf '{"appName":"test-app","issuer":"https://keycloak.test/realms/backstage","createdBySub":"not-a-subject","state":"access-pending"}\n' > "$tmp/bad-project.json"
+if APP_NAME=test-app PORTAL_PROJECT_RECORD_FILE="$tmp/bad-project.json" \
   KEYCLOAK_BASE_URL=https://keycloak.test KEYCLOAK_REALM=backstage \
+  KEYCLOAK_ISSUER=https://keycloak.test/realms/backstage \
   KEYCLOAK_ADMIN_REALM=master KEYCLOAK_ADMIN_CLIENT_ID=admin-cli \
-  KEYCLOAK_ADMIN_USERNAME=admin KEYCLOAK_ADMIN_PASSWORD=synthetic \
+  KEYCLOAK_ADMIN_USERNAME=admin KEYCLOAK_ADMIN_PASSWORD_FILE="$tmp/admin-password" \
   KUBECTL="$tmp/kubectl" CURL="$tmp/curl" "$script" >"$tmp/sub.out" 2>&1; then
   echo "invalid creator subject unexpectedly passed" >&2
   exit 1
 fi
-grep -q 'immutable Keycloak UUID' "$tmp/sub.out"
+grep -q 'does not match app, issuer, state and immutable creator' "$tmp/sub.out"
+
+for field in app issuer state; do
+  case "$field" in
+    app) value='{"appName":"other-app","issuer":"https://keycloak.test/realms/backstage","createdBySub":"11111111-2222-3333-4444-555555555555","state":"access-pending"}' ;;
+    issuer) value='{"appName":"test-app","issuer":"https://other.test/realms/backstage","createdBySub":"11111111-2222-3333-4444-555555555555","state":"access-pending"}' ;;
+    state) value='{"appName":"test-app","issuer":"https://keycloak.test/realms/backstage","createdBySub":"11111111-2222-3333-4444-555555555555","state":"failed"}' ;;
+  esac
+  printf '%s\n' "$value" > "$tmp/bad-$field.json"
+  PORTAL_PROJECT_RECORD_FILE="$tmp/bad-$field.json"
+  export PORTAL_PROJECT_RECORD_FILE
+  if run >"$tmp/bad-$field.out" 2>&1; then
+    echo "mismatched registry $field unexpectedly passed" >&2
+    exit 1
+  fi
+  grep -q 'does not match app, issuer, state and immutable creator' "$tmp/bad-$field.out"
+  unset PORTAL_PROJECT_RECORD_FILE
+done
+
+chmod 644 "$tmp/project.json"
+if run >"$tmp/mode.out" 2>&1; then
+  echo "unsafe project record mode unexpectedly passed" >&2
+  exit 1
+fi
+grep -q 'Protected file must have mode' "$tmp/mode.out"
 
 echo 'provision-argocd-project-reader: create/retry/default-deny passed'

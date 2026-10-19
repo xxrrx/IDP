@@ -7,6 +7,12 @@ spec:
   valuesContent: |-
     ingressClass:
       isDefaultClass: false
+    providers:
+      kubernetesIngress:
+        publishedService:
+          enabled: false
+        ingressEndpoint:
+          ip: 161.97.177.77
     service:
       spec:
         type: NodePort

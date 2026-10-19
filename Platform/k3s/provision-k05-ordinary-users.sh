@@ -37,7 +37,7 @@ unset token
 
 api="$KEYCLOAK_BASE_URL/admin/realms/$KEYCLOAK_REALM"
 provision() {
-  username=$1 email=$2 password_file=$3
+  username=$1 email=$2 first_name=$3 last_name=$4 password_file=$5
   users="$workdir/$username-users.json"
   "$CURL" -fsS --config "$curl_config" \
     "$api/users?exact=true&username=$username" > "$users"
@@ -45,15 +45,17 @@ provision() {
   [ "$count" -le 1 ] || { echo "Keycloak user lookup is ambiguous: $username" >&2; exit 3; }
   if [ "$count" -eq 0 ]; then
     body="$workdir/$username-create.json"
-    "$JQ" -nc --arg username "$username" --arg email "$email" --rawfile password "$password_file" \
-      '{username:$username,email:$email,enabled:true,emailVerified:true,credentials:[{type:"password",value:($password | sub("[\\r\\n]+$"; "")),temporary:false}]}' > "$body"
+    "$JQ" -nc --arg username "$username" --arg email "$email" \
+      --arg firstName "$first_name" --arg lastName "$last_name" --rawfile password "$password_file" \
+      '{username:$username,email:$email,firstName:$firstName,lastName:$lastName,enabled:true,emailVerified:true,credentials:[{type:"password",value:($password | sub("[\\r\\n]+$"; "")),temporary:false}]}' > "$body"
     "$CURL" -fsS -X POST --config "$curl_config" -H 'Content-Type: application/json' \
       --data-binary "@$body" "$api/users" >/dev/null
     "$CURL" -fsS --config "$curl_config" \
       "$api/users?exact=true&username=$username" > "$users"
   fi
   id=$("$JQ" -er --arg username "$username" --arg email "$email" \
-    '.[] | select(.username == $username and .email == $email and .enabled == true) | .id' "$users")
+    --arg firstName "$first_name" --arg lastName "$last_name" \
+    '.[] | select(.username == $username and .email == $email and .firstName == $firstName and .lastName == $lastName and .enabled == true) | .id' "$users")
   groups="$workdir/$username-groups.json"
   "$CURL" -fsS --config "$curl_config" "$api/users/$id/groups" > "$groups"
   "$JQ" -e 'all(.[]; .path != "/platform-admins" and .path != "/platform-operators")' "$groups" >/dev/null || {
@@ -62,6 +64,6 @@ provision() {
   echo "Verified ordinary Keycloak identity: $username"
 }
 
-provision k05-user-a k05-user-a@local.test "$USER_A_PASSWORD_FILE"
-provision k05-user-b k05-user-b@local.test "$USER_B_PASSWORD_FILE"
+provision k05-user-a k05-user-a@local.test K05 'User A' "$USER_A_PASSWORD_FILE"
+provision k05-user-b k05-user-b@local.test K05 'User B' "$USER_B_PASSWORD_FILE"
 echo 'Each user must now sign in to Backstage through OIDC before any project ownership is assigned.'

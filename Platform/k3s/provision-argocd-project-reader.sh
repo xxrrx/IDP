@@ -2,28 +2,32 @@
 set -eu
 
 # Provision the immutable project creator into the AppProject's read-only
-# Keycloak group. CREATOR_SUB must come from portal_projects.createdBySub after
-# an authenticated reservation; never derive it from catalog metadata.
+# Keycloak group. The protected project record must be exported from the
+# authenticated portal registry; never derive ownership from catalog metadata.
 : "${APP_NAME:?APP_NAME is required}"
-: "${CREATOR_SUB:?CREATOR_SUB is required}"
+: "${PORTAL_PROJECT_RECORD_FILE:?PORTAL_PROJECT_RECORD_FILE is required}"
 : "${KEYCLOAK_BASE_URL:?KEYCLOAK_BASE_URL is required}"
 : "${KEYCLOAK_REALM:?KEYCLOAK_REALM is required}"
+: "${KEYCLOAK_ISSUER:?KEYCLOAK_ISSUER is required}"
 : "${KEYCLOAK_ADMIN_REALM:?KEYCLOAK_ADMIN_REALM is required}"
 : "${KEYCLOAK_ADMIN_CLIENT_ID:?KEYCLOAK_ADMIN_CLIENT_ID is required}"
 : "${KEYCLOAK_ADMIN_USERNAME:?KEYCLOAK_ADMIN_USERNAME is required}"
-: "${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD is required}"
+: "${KEYCLOAK_ADMIN_PASSWORD_FILE:?KEYCLOAK_ADMIN_PASSWORD_FILE is required}"
 
 printf %s "$APP_NAME" | grep -Eq '^[a-z][a-z0-9]*(-[a-z0-9]+)*$' || {
   echo "APP_NAME is invalid" >&2; exit 2;
 }
 [ "${#APP_NAME}" -le 40 ] || { echo "APP_NAME is too long" >&2; exit 2; }
-printf %s "$CREATOR_SUB" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' || {
-  echo "CREATOR_SUB must be an immutable Keycloak UUID" >&2; exit 2;
-}
 case "$KEYCLOAK_BASE_URL" in
   https://*|http://localhost:*|http://127.0.0.1:*) ;;
   *) echo "KEYCLOAK_BASE_URL must use HTTPS or loopback HTTP" >&2; exit 2 ;;
 esac
+for file in "$PORTAL_PROJECT_RECORD_FILE" "$KEYCLOAK_ADMIN_PASSWORD_FILE"; do
+  [ -r "$file" ] && [ -s "$file" ] || { echo "Required protected file is unreadable or empty" >&2; exit 2; }
+  [ ! -L "$file" ] && [ -f "$file" ] || { echo "Protected path must be a regular file" >&2; exit 2; }
+  mode=$(stat -c %a "$file")
+  case "$mode" in 600|400) ;; *) echo "Protected file must have mode 0600 or 0400" >&2; exit 2 ;; esac
+done
 
 CURL=${CURL:-curl}
 JQ=${JQ:-jq}
@@ -32,6 +36,15 @@ KUBECONFIG_PATH=${KUBECONFIG_PATH:-/root/.kube/config}
 KUBE_SERVER=${KUBE_SERVER:-https://127.0.0.1:6443}
 PROJECT_GROUP="project-$APP_NAME-readers"
 PROJECT_GROUP_PATH="/$PROJECT_GROUP"
+
+CREATOR_SUB=$("$JQ" -er --arg app "$APP_NAME" --arg issuer "$KEYCLOAK_ISSUER" '
+  select(.appName == $app and .issuer == $issuer) |
+  select(.state == "access-pending" or .state == "access-ready") |
+  .createdBySub |
+  select(type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
+' "$PORTAL_PROJECT_RECORD_FILE") || {
+  echo "Portal project record does not match app, issuer, state and immutable creator" >&2; exit 2;
+}
 
 k() {
   "$KUBECTL" --kubeconfig "$KUBECONFIG_PATH" --server "$KUBE_SERVER" "$@"
@@ -61,7 +74,7 @@ uri_encode() { printf %s "$1" | "$JQ" -sRr @uri; }
 printf 'client_id=%s&grant_type=password&username=%s&password=%s' \
   "$(uri_encode "$KEYCLOAK_ADMIN_CLIENT_ID")" \
   "$(uri_encode "$KEYCLOAK_ADMIN_USERNAME")" \
-  "$(uri_encode "$KEYCLOAK_ADMIN_PASSWORD")" > "$token_request"
+  "$("$JQ" -sRr 'sub("[\\r\\n]+$"; "") | @uri' "$KEYCLOAK_ADMIN_PASSWORD_FILE")" > "$token_request"
 "$CURL" -fsS -X POST -H 'Content-Type: application/x-www-form-urlencoded' \
   --data-binary "@$token_request" \
   "$KEYCLOAK_BASE_URL/realms/$KEYCLOAK_ADMIN_REALM/protocol/openid-connect/token" \

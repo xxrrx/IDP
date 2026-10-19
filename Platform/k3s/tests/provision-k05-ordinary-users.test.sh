@@ -28,8 +28,8 @@ case "$url" in
     [ "$method" = POST ] || exit 91
     [ -n "$data_file" ] || exit 93
     case "$(cat "$TEST_STATE/next")" in
-      a) jq -e '.credentials[0].value == "password-a"' "$data_file" >/dev/null || exit 94;;
-      b) jq -e '.credentials[0].value == "password-b"' "$data_file" >/dev/null || exit 94;;
+      a) jq -e '.credentials[0].value == "password-a" and .firstName == "K05" and .lastName == "User A"' "$data_file" >/dev/null || exit 94;;
+      b) jq -e '.credentials[0].value == "password-b" and .firstName == "K05" and .lastName == "User B"' "$data_file" >/dev/null || exit 94;;
     esac
     case "$(cat "$TEST_STATE/next")" in a) : > "$TEST_STATE/a";; b) : > "$TEST_STATE/b";; esac
     exit 0;;
@@ -43,7 +43,8 @@ case "$url" in
   *) exit 92;;
 esac
 if [ -f "$TEST_STATE/$user" ]; then
-  printf '[{"id":"%s","username":"k05-user-%s","email":"%s","enabled":true}]\n' "$user" "$user" "$email"
+  case "$user" in a) last='User A';; b) last='User B';; esac
+  printf '[{"id":"%s","username":"k05-user-%s","email":"%s","firstName":"K05","lastName":"%s","enabled":true}]\n' "$user" "$user" "$email" "$last"
 else
   printf '%s' "$user" > "$TEST_STATE/next"
   printf '%s\n' '[]'

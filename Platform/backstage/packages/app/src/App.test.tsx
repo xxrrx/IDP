@@ -1,10 +1,10 @@
 import { render, waitFor } from '@testing-library/react';
-import kubernetesPlugin from '@backstage/plugin-kubernetes/alpha';
 import App, { appFeatures } from './App';
+import { safeKubernetesPlugin } from './modules/kubernetes';
 
 describe('App', () => {
   it('registers Kubernetes deployment status on catalog entities', () => {
-    expect(appFeatures).toContain(kubernetesPlugin);
+    expect(appFeatures).toContain(safeKubernetesPlugin);
   });
 
   it('should render', async () => {

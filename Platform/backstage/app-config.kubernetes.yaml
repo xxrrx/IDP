@@ -12,3 +12,8 @@ kubernetes:
             $file: /run/secrets/backstage-k3s-observer-token
           caFile: /run/secrets/backstage-k3s-server-ca.crt
           skipMetricsLookup: true
+aiOps:
+  kubernetes:
+    url: https://k3s:6443
+    tokenFile: /run/secrets/backstage-k3s-observer-token
+    caFile: /run/secrets/backstage-k3s-server-ca.crt

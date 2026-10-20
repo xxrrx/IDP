@@ -130,6 +130,24 @@ subjects:
 EOF
 fi
 
+if k -n platform-monitoring get serviceaccount microservice-log-reader >/dev/null 2>&1; then
+  k apply -f - <<EOF
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: microservice-pod-log-reader
+  namespace: $NAMESPACE
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: microservice-pod-log-reader
+subjects:
+  - kind: ServiceAccount
+    name: microservice-log-reader
+    namespace: platform-monitoring
+EOF
+fi
+
 k apply -f - <<EOF
 apiVersion: v1
 kind: ResourceQuota

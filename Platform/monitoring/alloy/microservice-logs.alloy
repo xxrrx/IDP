@@ -1,0 +1,60 @@
+discovery.kubernetes "pods" {
+  role              = "pod"
+  api_server        = "https://k3s:6443"
+  bearer_token_file = "/run/secrets/k3s-log-reader-token"
+  tls_config {
+    ca_file = "/run/secrets/k3s-server-ca.crt"
+  }
+}
+
+discovery.relabel "app_pods" {
+  targets = discovery.kubernetes.pods.targets
+
+  rule {
+    source_labels = ["__meta_kubernetes_namespace"]
+    regex         = "demo-.+"
+    action        = "keep"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_namespace"]
+    target_label  = "namespace"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_pod_name"]
+    target_label  = "pod"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_pod_container_name"]
+    target_label  = "container"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_part_of"]
+    target_label  = "app"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_pod_container_name"]
+    target_label  = "service"
+  }
+  rule {
+    target_label = "environment"
+    replacement  = "development"
+  }
+}
+
+loki.source.kubernetes "app_pods" {
+  targets    = discovery.relabel.app_pods.output
+  forward_to = [loki.write.local.receiver]
+  client {
+    api_server        = "https://k3s:6443"
+    bearer_token_file = "/run/secrets/k3s-log-reader-token"
+    tls_config {
+      ca_file = "/run/secrets/k3s-server-ca.crt"
+    }
+  }
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

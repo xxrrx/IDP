@@ -6,6 +6,8 @@ import {
 import { EntityContentBlueprint } from '@backstage/plugin-catalog-react/alpha';
 import { useEntity } from '@backstage/plugin-catalog-react';
 import { OperationsPanel } from './OperationsPanel';
+import { GithubActionsPanel } from './GithubActionsPanel';
+import { GrafanaPanel } from './GrafanaPanel';
 
 export const operationsPlugin = createFrontendPlugin({
   pluginId: 'ai-ops',
@@ -26,6 +28,14 @@ function EntityOperations() {
   const { entity } = useEntity();
   return <OperationsPanel appName={entity.metadata.name} />;
 }
+function EntityActions() {
+  const { entity } = useEntity();
+  return <GithubActionsPanel appName={entity.metadata.name} />;
+}
+function EntityGrafana() {
+  const { entity } = useEntity();
+  return <GrafanaPanel appName={entity.metadata.name} />;
+}
 export const operationsCatalogModule = createFrontendModule({
   pluginId: 'catalog',
   extensions: [
@@ -36,6 +46,24 @@ export const operationsCatalogModule = createFrontendModule({
         title: 'Operations',
         filter: 'kind:component',
         loader: async () => <EntityOperations />,
+      },
+    }),
+    EntityContentBlueprint.make({
+      name: 'github-actions',
+      params: {
+        path: '/github-actions',
+        title: 'CI/CD',
+        filter: 'kind:component',
+        loader: async () => <EntityActions />,
+      },
+    }),
+    EntityContentBlueprint.make({
+      name: 'grafana',
+      params: {
+        path: '/grafana',
+        title: 'Grafana',
+        filter: 'kind:component',
+        loader: async () => <EntityGrafana />,
       },
     }),
   ],

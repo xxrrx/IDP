@@ -10,6 +10,8 @@ backend:
     origin: ${FRONTEND_URL}
     methods: [GET, HEAD, PATCH, POST, PUT, DELETE]
     credentials: true
+  csp:
+    frame-src: ["'self'", '${GRAFANA_URL}']
   database:
     client: pg
     pluginDivisionMode: schema
@@ -43,6 +45,9 @@ aiOps:
   lokiUrl: http://loki:3100
   ollamaUrl: http://ollama:11434
   model: qwen2.5:1.5b
+
+grafana:
+  publicUrl: ${GRAFANA_URL}
 
 catalog:
   locations:

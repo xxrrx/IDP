@@ -11,6 +11,8 @@ import {
   validateAnalysisInput,
 } from './aiOps';
 import { portalRegistryRef } from './portalRegistry';
+import { KubernetesWorkloadReader } from './kubernetesWorkloads';
+import { GithubActionsReader } from './githubActionsReader';
 
 export default createBackendPlugin({
   pluginId: 'ai-ops',
@@ -62,6 +64,15 @@ export default createBackendPlugin({
           lokiUrl: config.getOptionalString('aiOps.lokiUrl'),
           secrets,
         });
+        const kubernetesConfig = config.getOptionalConfig('aiOps.kubernetes');
+        const workloads = kubernetesConfig
+          ? new KubernetesWorkloadReader({
+              url: kubernetesConfig.getString('url'),
+              tokenFile: kubernetesConfig.getString('tokenFile'),
+              caFile: kubernetesConfig.getString('caFile'),
+              secrets,
+            })
+          : undefined;
         const model = new LocalOperationsModel({
           url:
             config.getOptionalString('aiOps.ollamaUrl') ??
@@ -69,6 +80,11 @@ export default createBackendPlugin({
           model: config.getOptionalString('aiOps.model') ?? 'qwen2.5:1.5b',
           secrets,
         });
+        const actions = new GithubActionsReader(
+          config
+            .getOptionalConfigArray('integrations.github')?.[0]
+            ?.getOptionalString('token') ?? '',
+        );
         const router = Router();
         router.use(express.json({ limit: '4kb' }));
         router.use(async (req, res, next) => {
@@ -83,6 +99,76 @@ export default createBackendPlugin({
         router.get('/projects', async (_req, res) => {
           const projects = await registry.list(res.locals.identity);
           res.json({ projects, isAdmin: res.locals.identity.isAdmin });
+        });
+        router.get('/projects/:app/grafana', async (req, res) => {
+          const project = await registry.authorizedProject(
+            res.locals.identity,
+            req.params.app,
+          );
+          const publicUrl =
+            config.getOptionalString('grafana.publicUrl') ??
+            'http://localhost:3001';
+          const url = new URL(
+            '/d/microservices-k3s/microservices-k3s',
+            publicUrl,
+          );
+          if (
+            !['http:', 'https:'].includes(url.protocol) ||
+            url.username ||
+            url.password
+          ) {
+            throw new Error('Grafana public URL is invalid');
+          }
+          url.searchParams.set('var-namespace', project.namespace);
+          res.setHeader('Cache-Control', 'no-store');
+          res.json({ url: url.toString(), namespace: project.namespace });
+        });
+        router.get('/projects/:app/actions/runs', async (req, res) => {
+          const project = await registry.authorizedProject(
+            res.locals.identity,
+            req.params.app,
+          );
+          const page =
+            req.query.page === undefined ? 1 : Number(req.query.page);
+          res.setHeader('Cache-Control', 'no-store');
+          res.json(await actions.runs(project, page));
+        });
+        router.get(
+          '/projects/:app/actions/runs/:runId/jobs',
+          async (req, res) => {
+            const project = await registry.authorizedProject(
+              res.locals.identity,
+              req.params.app,
+            );
+            res.setHeader('Cache-Control', 'no-store');
+            res.json(await actions.jobs(project, Number(req.params.runId)));
+          },
+        );
+        router.get('/projects/:app/workload', async (req, res) => {
+          const project = await registry.authorizedProject(
+            res.locals.identity,
+            req.params.app,
+          );
+          if (typeof req.query.service !== 'string')
+            throw new InputError('Service is required');
+          if (!workloads)
+            throw new Error('Kubernetes observer is not configured');
+          res.setHeader('Cache-Control', 'no-store');
+          res.json(await workloads.overview(project, req.query.service));
+        });
+        router.get('/projects/:app/pods/:pod/logs', async (req, res) => {
+          const project = await registry.authorizedProject(
+            res.locals.identity,
+            req.params.app,
+          );
+          if (typeof req.query.service !== 'string')
+            throw new InputError('Service is required');
+          if (!workloads)
+            throw new Error('Kubernetes observer is not configured');
+          res.setHeader('Cache-Control', 'no-store');
+          res.json(
+            await workloads.logs(project, req.query.service, req.params.pod),
+          );
         });
         router.get('/audit', async (_req, res) =>
           res.json({ events: await registry.audit(res.locals.identity) }),

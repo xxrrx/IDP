@@ -79,8 +79,10 @@ export function validateAnalysisInput(
   };
 }
 
-export function redactTelemetry(value: string, secrets: string[] = []) {
-  let safe = value.slice(0, 2000);
+export function redactTelemetry(value: string, secrets: string[] = [], maxChars = 2000) {
+  // Redact the complete sample first. Slicing here could expose a secret
+  // prefix when the remainder falls beyond the display limit.
+  let safe = value;
   for (const secret of secrets.filter(s => s.length >= 4))
     safe = safe.split(secret).join('[REDACTED]');
   return safe
@@ -97,7 +99,8 @@ export function redactTelemetry(value: string, secrets: string[] = []) {
       '[REDACTED_TOKEN]',
     )
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[REDACTED_EMAIL]')
-    .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/g, '$1[REDACTED]@');
+    .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/g, '$1[REDACTED]@')
+    .slice(0, maxChars);
 }
 
 /** Size is checked during streaming, before JSON parsing, rather than after allocation. */

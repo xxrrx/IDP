@@ -62,6 +62,7 @@ services:
       GITOPS_UPDATER_OIDC_AUDIENCE: ${GITOPS_UPDATER_OIDC_AUDIENCE:-${BACKEND_URL:-http://localhost:7007}/api/gitops-updater}
       GITOPS_UPDATER_URL: ${GITOPS_UPDATER_URL:-${BACKEND_URL:-http://localhost:7007}/api/gitops-updater/v1/images}
       ARGOCD_PUBLIC_URL: ${ARGOCD_PUBLIC_URL:-http://localhost:8082}
+      GRAFANA_URL: ${GRAFANA_URL:-http://localhost:3001}
       DOCKERHUB_ACCOUNT: ${DOCKERHUB_ACCOUNT:-}
       DOCKERHUB_TOKEN: ${DOCKERHUB_TOKEN:-}
       AUTH_OIDC_CLIENT_ID: backstage
@@ -169,6 +170,9 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+      GF_SECURITY_COOKIE_SAMESITE: none
+      GF_SECURITY_COOKIE_SECURE: "true"
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_SERVER_ROOT_URL: ${GRAFANA_URL:-http://localhost:3001}
     volumes:

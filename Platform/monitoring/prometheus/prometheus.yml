@@ -34,3 +34,14 @@ scrape_configs:
   - job_name: cadvisor
     static_configs:
       - targets: ["cadvisor:8080"]
+
+  # The K3s NodePort is reachable only inside the Compose network. Keep
+  # application namespaces at ingest so unrelated cluster metadata is not
+  # exposed through the shared Prometheus datasource.
+  - job_name: microservice-kube-state-metrics
+    static_configs:
+      - targets: ["k3s:30091"]
+    metric_relabel_configs:
+      - source_labels: [namespace]
+        regex: demo-.+
+        action: keep

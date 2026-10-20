@@ -1,0 +1,142 @@
+import { readFile } from 'node:fs/promises';
+import { request as httpsRequest } from 'node:https';
+import { InputError, NotAllowedError } from '@backstage/errors';
+import type { PortalProject } from './portalRegistry';
+import { redactTelemetry } from './aiOps';
+
+type Pod = {
+  metadata?: { name?: string; labels?: Record<string, string> };
+  spec?: { containers?: { name?: string }[] };
+  status?: {
+    phase?: string;
+    reason?: string;
+    containerStatuses?: { name?: string; ready?: boolean; restartCount?: number; state?: { waiting?: { reason?: string } } }[];
+  };
+};
+type Deployment = {
+  metadata?: { name?: string; labels?: Record<string, string> };
+  spec?: { replicas?: number };
+  status?: { availableReplicas?: number; readyReplicas?: number };
+};
+
+const dnsName = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+const podName = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
+
+export class KubernetesWorkloadReader {
+  constructor(
+    private readonly options: {
+      url: string;
+      tokenFile: string;
+      caFile: string;
+      secrets?: string[];
+      request?: (path: string, maxBytes: number) => Promise<string>;
+    },
+  ) {}
+
+  private async get(path: string, maxBytes: number) {
+    if (this.options.request) return this.options.request(path, maxBytes);
+    const [token, ca] = await Promise.all([
+      readFile(this.options.tokenFile, 'utf8'),
+      readFile(this.options.caFile),
+    ]);
+    const url = new URL(path, this.options.url);
+    if (url.protocol !== 'https:') throw new Error('Kubernetes API requires TLS');
+    return new Promise<string>((resolve, reject) => {
+      const req = httpsRequest(
+        url,
+        { method: 'GET', ca, headers: { Authorization: `Bearer ${token.trim()}`, Accept: 'application/json' }, timeout: 8000 },
+        response => {
+          if ((response.statusCode ?? 500) < 200 || (response.statusCode ?? 500) >= 300) {
+            response.resume();
+            reject(new Error(`Kubernetes API returned ${response.statusCode}`));
+            return;
+          }
+          const chunks: Buffer[] = [];
+          let size = 0;
+          response.on('data', (chunk: Buffer) => {
+            size += chunk.length;
+            if (size > maxBytes) {
+              req.destroy(new Error('Kubernetes response exceeded size limit'));
+              return;
+            }
+            chunks.push(chunk);
+          });
+          response.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+          response.on('error', reject);
+        },
+      );
+      req.on('timeout', () => req.destroy(new Error('Kubernetes API timed out')));
+      req.on('error', reject);
+      req.end();
+    });
+  }
+
+  private validate(project: PortalProject, service: string) {
+    if (!dnsName.test(project.appName) || project.namespace !== `demo-${project.appName}`)
+      throw new InputError('Invalid project namespace');
+    if (!dnsName.test(service) || !project.services.includes(service))
+      throw new NotAllowedError('Service access denied');
+  }
+
+  private async listPods(project: PortalProject) {
+    const selector = encodeURIComponent(`app.kubernetes.io/part-of=${project.appName}`);
+    const body = await this.get(`/api/v1/namespaces/${project.namespace}/pods?labelSelector=${selector}`, 1_048_576);
+    const parsed = JSON.parse(body) as { items?: Pod[] };
+    if (!Array.isArray(parsed.items)) throw new Error('Invalid Kubernetes pod list');
+    return parsed.items;
+  }
+
+  async overview(project: PortalProject, service: string) {
+    this.validate(project, service);
+    const selector = encodeURIComponent(`app.kubernetes.io/part-of=${project.appName}`);
+    const [pods, deploymentBody] = await Promise.all([
+      this.listPods(project),
+      this.get(`/apis/apps/v1/namespaces/${project.namespace}/deployments?labelSelector=${selector}`, 1_048_576),
+    ]);
+    const deployments = JSON.parse(deploymentBody) as { items?: Deployment[] };
+    if (!Array.isArray(deployments.items)) throw new Error('Invalid Kubernetes deployment list');
+    const label = `${project.appName}-${service}`;
+    return {
+      observedAt: new Date().toISOString(),
+      appName: project.appName,
+      service,
+      namespace: project.namespace,
+      deployments: deployments.items
+        .filter(item => item.metadata?.labels?.['app.kubernetes.io/name'] === label)
+        .map(item => ({
+          name: item.metadata?.name ?? '',
+          desired: item.spec?.replicas ?? 1,
+          ready: item.status?.readyReplicas ?? 0,
+          available: item.status?.availableReplicas ?? 0,
+        })),
+      pods: pods
+        .filter(item => item.metadata?.labels?.['app.kubernetes.io/name'] === label)
+        .map(item => ({
+          name: item.metadata?.name ?? '',
+          phase: item.status?.phase ?? 'Unknown',
+          reason: item.status?.reason ?? item.status?.containerStatuses?.[0]?.state?.waiting?.reason ?? '',
+          containers: (item.status?.containerStatuses ?? []).map(container => ({
+            name: container.name ?? '',
+            ready: container.ready === true,
+            restarts: container.restartCount ?? 0,
+          })),
+        })),
+    };
+  }
+
+  async logs(project: PortalProject, service: string, podNameInput: string) {
+    this.validate(project, service);
+    if (!podName.test(podNameInput) || podNameInput.length > 253)
+      throw new InputError('Invalid pod name');
+    const pods = await this.listPods(project);
+    const pod = pods.find(item =>
+      item.metadata?.name === podNameInput &&
+      item.metadata.labels?.['app.kubernetes.io/name'] === `${project.appName}-${service}` &&
+      item.spec?.containers?.some(container => container.name === service),
+    );
+    if (!pod) throw new NotAllowedError('Pod access denied');
+    const path = `/api/v1/namespaces/${project.namespace}/pods/${podNameInput}/log?container=${service}&tailLines=100&timestamps=true&limitBytes=65536`;
+    const raw = await this.get(path, 66_000);
+    return { pod: podNameInput, lines: redactTelemetry(raw, this.options.secrets, 65536) };
+  }
+}

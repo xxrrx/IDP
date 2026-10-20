@@ -1,0 +1,50 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-monitoring
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: microservice-log-reader
+  namespace: platform-monitoring
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: microservice-log-reader-token
+  namespace: platform-monitoring
+  annotations:
+    kubernetes.io/service-account.name: microservice-log-reader
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: microservice-log-discovery
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: microservice-log-discovery
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: microservice-log-discovery
+subjects:
+  - kind: ServiceAccount
+    name: microservice-log-reader
+    namespace: platform-monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: microservice-pod-log-reader
+rules:
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]

@@ -20,6 +20,7 @@ import {
   Select,
   Typography,
 } from '@material-ui/core';
+import { LiveWorkloadPanel } from './LiveWorkloadPanel';
 
 type Project = { appName: string; services: string[]; environment: string };
 type Report = {
@@ -135,11 +136,11 @@ export function OperationsPanel({ appName }: { appName?: string }) {
   if (loading) return <Progress />;
   return (
     <Content>
-      <InfoCard title="Analyze application health">
+      <InfoCard title="Application monitoring">
         <Typography paragraph>
-          Select a service and time window. Analysis reads telemetry and
-          suggests operator checks. Apply changes manually after reviewing the
-          evidence.
+          Select a service to see live Kubernetes workload status and recent pod
+          logs below. Analyze is a separate telemetry report; metrics and log
+          history appear there only after their collectors are configured.
         </Typography>
         {!projects.length && (
           <Typography>
@@ -218,6 +219,9 @@ export function OperationsPanel({ appName }: { appName?: string }) {
           </div>
         )}
       </InfoCard>
+      {selected && service && (
+        <LiveWorkloadPanel key={`${app}:${service}`} appName={app} service={service} />
+      )}
       {busy && <Progress />}
       {error && <ResponseErrorPanel error={error} />}
       {report && (

@@ -11,6 +11,7 @@ vault.{$PUBLIC_TOOLS_DOMAIN} {
 }
 
 grafana.{$PUBLIC_TOOLS_DOMAIN} {
+    header Content-Security-Policy "frame-ancestors https://{$PUBLIC_HOST}"
     reverse_proxy grafana:3000
 }
 

@@ -198,6 +198,28 @@ describe('portal:github:provision-actions-secrets', () => {
     expect(client.dispatches).toHaveLength(0);
   });
 
+  it('reports a denied secret API request without writing secrets or enabling CI', async () => {
+    const client = new MockSecretsClient();
+    client.getPublicKeyError = Object.assign(
+      new Error('remote response with sensitive credential'),
+      { status: 401 },
+    );
+
+    let message = '';
+    try {
+      await run({ client });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+
+    expect(message).toContain('phase=get-public-key');
+    expect(message).toContain('Failure category: HTTP 401');
+    expect(message).not.toContain('sensitive credential');
+    expect(client.writes).toHaveLength(0);
+    expect(client.imageCiEnabled).toBe(false);
+    expect(client.dispatches).toHaveLength(0);
+  });
+
   it('retries workflow indexing errors after enabling CI', async () => {
     const client = new MockSecretsClient();
     const indexing = Object.assign(new Error('not indexed'), { status: 404 });

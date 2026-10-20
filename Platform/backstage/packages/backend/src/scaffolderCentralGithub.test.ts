@@ -1,6 +1,7 @@
 import { TemplateAction } from '@backstage/plugin-scaffolder-node';
 
 import {
+  checkCentralGithubCredential,
   createCentralGithubTargetAction,
   guardCentralGithubPublishAction,
 } from './scaffolderCentralGithub';
@@ -48,6 +49,57 @@ async function runAction(options?: {
 }
 
 describe('portal:github:repo-target', () => {
+  it.each([401, 403])(
+    'rejects GitHub HTTP %s before reserving a project without exposing the credential',
+    async status => {
+      const token = 'fixture-central-credential';
+      const request = jest
+        .fn()
+        .mockResolvedValue(
+          new Response(`remote response containing ${token}`, { status }),
+        );
+      const registry = { identity: jest.fn(), reserve: jest.fn() };
+      const output = jest.fn();
+      const action = createCentralGithubTargetAction({
+        centralOwner: 'central-platform',
+        credentialConfigured: true,
+        credentialCheck: () => checkCentralGithubCredential(token, request),
+        registry: registry as never,
+      }) as unknown as TemplateAction;
+
+      let message = '';
+      try {
+        await action.handler({
+          input: {
+            repositoryName: 'orders-api',
+            catalogOwner: 'group:default/platform-team',
+          },
+          user: {
+            ref: 'user:default/alice',
+            entity: {
+              apiVersion: 'backstage.io/v1alpha1',
+              kind: 'User',
+              metadata: { name: 'alice' },
+              spec: { memberOf: ['platform-team'] },
+            },
+          },
+          output,
+          task: { id: 'task-123' },
+          logger: { info: jest.fn() },
+        } as never);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+
+      expect(message).toContain('Central GitHub credential validation failed');
+      expect(message).not.toContain(token);
+      expect(message).not.toContain('remote response');
+      expect(registry.identity).not.toHaveBeenCalled();
+      expect(registry.reserve).not.toHaveBeenCalled();
+      expect(output).not.toHaveBeenCalled();
+    },
+  );
+
   it('returns a publish:github repoUrl under the fixed backend owner', async () => {
     await expect(runAction()).resolves.toEqual({
       repoUrl: 'github.com?owner=central-platform&repo=orders-api',
@@ -156,6 +208,32 @@ describe('guarded publish:github', () => {
     await guarded.handler(ctx);
 
     expect(handler).toHaveBeenCalledWith(ctx);
+  });
+
+  it('stops before inspecting or publishing when central credential validation fails', async () => {
+    const handler = jest.fn();
+    const inspect = jest.fn();
+    const guarded = guardCentralGithubPublishAction(
+      { id: 'publish:github', handler } as TemplateAction,
+      {
+        centralOwner: 'central-platform',
+        credentialConfigured: true,
+        credentialCheck: async () => {
+          throw new Error('Central GitHub credential validation failed');
+        },
+        existingRepositoryClient: { inspect },
+      },
+    );
+
+    await expect(
+      guarded.handler(
+        context({
+          repoUrl: 'github.com?owner=central-platform&repo=orders-api',
+        }),
+      ),
+    ).rejects.toThrow('Central GitHub credential validation failed');
+    expect(inspect).not.toHaveBeenCalled();
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it('reuses an existing app repository owned by one of the actor groups', async () => {

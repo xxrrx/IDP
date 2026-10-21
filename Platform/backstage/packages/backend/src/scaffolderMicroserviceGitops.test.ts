@@ -61,6 +61,19 @@ describe('portal:microservice:render-gitops', () => {
       );
       expect(deployment).toContain('path: /health');
       expect(deployment).toContain('containerPort: 8080');
+      expect(deployment).toContain('containerPort: 9090');
+      expect(deployment).toContain(
+        'name: APP_NAME\n              value: orders',
+      );
+      expect(deployment).toContain(
+        'name: APP_ENVIRONMENT\n              value: development',
+      );
+      const serviceYaml = await readFile(
+        join(appRoot, `services/${service}/service.yaml`),
+        'utf8',
+      );
+      expect(serviceYaml).toContain('prometheus.io/scrape: "true"');
+      expect(serviceYaml).toContain('port: 9090');
     }
     const publicRoute = await readFile(
       join(appRoot, 'services/api/public-route.yaml'),

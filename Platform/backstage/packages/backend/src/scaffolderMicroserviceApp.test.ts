@@ -221,6 +221,7 @@ describe('portal:microservice:render-app', () => {
       expect(workflow).toContain("vars.IMAGE_CI_ENABLED == 'true'");
       expect(workflow).toContain('${{ github.sha }}');
       expect(workflow).toContain('services/${{ matrix.service }}/Dockerfile');
+      expect(workflow).toContain('SOURCE_SHA=${{ github.sha }}');
       expect(workflow).not.toContain(':latest');
       const workflowDocument = YAML.parse(workflow);
       expect(workflowDocument.permissions).toEqual({

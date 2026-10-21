@@ -34,6 +34,7 @@ function deploymentYaml(input: {
   appName: string;
   serviceName: string;
   namespace: string;
+  environment: string;
   image: string;
 }) {
   const workloadName = `${input.appName}-${input.serviceName}`;
@@ -67,6 +68,16 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+          env:
+            - name: APP_NAME
+              value: ${input.appName}
+            - name: SERVICE_NAME
+              value: ${input.serviceName}
+            - name: APP_ENVIRONMENT
+              value: ${input.environment}
           readinessProbe:
             httpGet:
               path: /health
@@ -99,6 +110,10 @@ metadata:
   labels:
     app.kubernetes.io/name: ${workloadName}
     app.kubernetes.io/part-of: ${appName}
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/path: /metrics
+    prometheus.io/port: "9090"
 spec:
   type: ClusterIP
   selector:
@@ -107,6 +122,10 @@ spec:
     - name: http
       port: 80
       targetPort: http
+      protocol: TCP
+    - name: metrics
+      port: 9090
+      targetPort: metrics
       protocol: TCP
 `;
 }
@@ -255,6 +274,7 @@ export function createRenderMicroserviceGitopsAction(
               appName: parsed.appName,
               serviceName: service.name,
               namespace,
+              environment: parsed.environment,
               image,
             }),
           ),

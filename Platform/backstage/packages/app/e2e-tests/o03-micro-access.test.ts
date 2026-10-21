@@ -45,6 +45,59 @@ async function githubRepositoryStatus(repositoryName: string) {
   return response.status;
 }
 
+async function githubJson(path: string) {
+  const env = privateEnv();
+  const response = await fetch(`https://api.github.com${path}`, {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+    },
+  });
+  expect(response.status).toBe(200);
+  return response.json() as Promise<unknown>;
+}
+
+async function publicationSnapshot() {
+  const env = privateEnv();
+  const repository = await githubJson(
+    `/repos/${env.GITHUB_CENTRAL_OWNER}/${appName}`,
+  );
+  const defaultBranch = String(
+    (repository as { default_branch?: string }).default_branch,
+  );
+  const [appRef, gitopsPath] = await Promise.all([
+    githubJson(
+      `/repos/${env.GITHUB_CENTRAL_OWNER}/${appName}/git/ref/heads/${defaultBranch}`,
+    ),
+    githubJson(
+      `/repos/${env.GITHUB_CENTRAL_OWNER}/${env.GITHUB_SHARED_GITOPS_REPOSITORY}/contents/apps/${appName}?ref=${env.GITHUB_SHARED_GITOPS_BRANCH}`,
+    ),
+  ]);
+  const appObject = (appRef as { object?: { sha?: string } }).object;
+  const gitopsEntries = gitopsPath as Array<{
+    name: string;
+    type: string;
+    sha: string;
+  }>;
+  return {
+    appHead: appObject?.sha,
+    gitopsPathEntries: gitopsEntries
+      .map(({ name, type, sha }) => ({ name, type, sha }))
+      .sort((left, right) => left.name.localeCompare(right.name)),
+  };
+}
+
+async function registryProjects(context: BrowserContext, token: string) {
+  const response = await context.request.get('/api/ai-ops/projects', {
+    headers: { Authorization: token },
+  });
+  expect(response.status()).toBe(200);
+  const body = (await response.json()) as {
+    projects: Array<{ appName: string; taskId: string }>;
+  };
+  return body.projects;
+}
+
 test.use({ screenshot: 'off', trace: 'off', video: 'off' });
 test.skip(
   !credentialPaths.every(existsSync) || !existsSync(privateEnvPath),
@@ -225,5 +278,110 @@ test('O03 direct task rejects a catalog owner outside the actor memberships befo
     expect(await githubRepositoryStatus(fixtureAppName)).toBe(404);
   } finally {
     await creator.context.close();
+  }
+});
+
+test('O03 unrelated user cannot mutate another creator project through a direct task', async ({
+  browser,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error('PLAYWRIGHT_URL is required');
+  const creator = await signedInContext(browser, baseURL, 'a');
+  const unrelated = await signedInContext(browser, baseURL, 'b');
+  try {
+    const beforePublication = await publicationSnapshot();
+    const beforeCreatorProjects = await registryProjects(
+      creator.context,
+      creator.token,
+    );
+    const beforeUnrelatedProjects = await registryProjects(
+      unrelated.context,
+      unrelated.token,
+    );
+    expect(
+      beforeCreatorProjects.filter(project => project.appName === appName),
+    ).toHaveLength(1);
+    expect(
+      beforeUnrelatedProjects.filter(project => project.appName === appName),
+    ).toHaveLength(0);
+
+    const headers = { Authorization: unrelated.token };
+    const create = await unrelated.context.request.post(
+      '/api/scaffolder/v2/tasks',
+      {
+        headers,
+        data: {
+          templateRef: 'template:default/microservice-gitops',
+          values: {
+            appName,
+            description: 'O03 controlled unauthorized mutation fixture',
+            owner: 'group:default/backstage-users',
+            system: 'system:default/examples',
+            services: [
+              {
+                name: 'api',
+                description: 'Controlled API fixture',
+                runtime: 'nodejs',
+                exposure: 'auto',
+              },
+            ],
+            environment: 'development',
+          },
+        },
+      },
+    );
+    expect(create.status()).toBe(201);
+    const { id: taskId } = (await create.json()) as { id: string };
+    const task = await waitForTaskTerminalState(
+      unrelated.context,
+      unrelated.token,
+      taskId,
+    );
+    expect(task.status).toBe('failed');
+
+    const eventsResponse = await unrelated.context.request.get(
+      `/api/scaffolder/v2/tasks/${taskId}/events?after=0`,
+      { headers },
+    );
+    expect(eventsResponse.status()).toBe(200);
+    const events = (await eventsResponse.json()) as Array<{
+      body: { stepId?: string; status?: string; message?: string };
+    }>;
+    expect(
+      events.some(
+        event =>
+          event.body.stepId === 'app-target' && event.body.status === 'failed',
+      ),
+    ).toBe(true);
+    expect(
+      events.some(event =>
+        event.body.message?.includes('belongs to another application request'),
+      ),
+    ).toBe(true);
+    for (const stepId of [
+      'render-app',
+      'render-gitops',
+      'publish-app',
+      'reserve-gitops-path',
+      'provision-actions-secrets',
+      'register',
+    ]) {
+      expect(
+        events.some(
+          event =>
+            event.body.stepId === stepId && event.body.status === 'skipped',
+        ),
+      ).toBe(true);
+    }
+
+    expect(await publicationSnapshot()).toEqual(beforePublication);
+    expect(await registryProjects(creator.context, creator.token)).toEqual(
+      beforeCreatorProjects,
+    );
+    expect(await registryProjects(unrelated.context, unrelated.token)).toEqual(
+      beforeUnrelatedProjects,
+    );
+  } finally {
+    await Promise.all([creator.context.close(), unrelated.context.close()]);
   }
 });

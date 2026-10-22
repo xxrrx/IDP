@@ -231,6 +231,11 @@ catalog:
       rules:
         - allow: [Template]
 
+    - type: file
+      target: ../../examples/templates/monolithic/template.yaml
+      rules:
+        - allow: [Template]
+
     # Local example organizational data
     - type: file
       target: ../../examples/org.yaml

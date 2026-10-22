@@ -300,7 +300,35 @@ describe('guarded publish:github', () => {
           repoUrl: 'github.com?owner=central-platform&repo=orders-api',
         }),
       ),
-    ).rejects.toThrow('repository collision');
+    ).rejects.toThrow(
+      /repository collision.*taskId=task-456, phase=inspect-existing.*without overwriting/,
+    );
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('reports an existing-repository inspection failure without upstream details', async () => {
+    const handler = jest.fn();
+    const guarded = guardCentralGithubPublishAction(
+      { id: 'publish:github', handler } as TemplateAction,
+      {
+        centralOwner: 'central-platform',
+        credentialConfigured: true,
+        existingRepositoryClient: {
+          inspect: async () => {
+            throw new Error('upstream-secret-response-body');
+          },
+        },
+      },
+    );
+    const execution = guarded.handler(
+      context({ repoUrl: 'github.com?owner=central-platform&repo=orders-api' }),
+    );
+    await expect(execution).rejects.toThrow(
+      /taskId=task-456, phase=inspect-existing.*retrying this task/,
+    );
+    await expect(execution).rejects.not.toThrow(
+      'upstream-secret-response-body',
+    );
     expect(handler).not.toHaveBeenCalled();
   });
 

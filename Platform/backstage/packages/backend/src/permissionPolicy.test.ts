@@ -1,6 +1,9 @@
 import { AuthorizeResult } from '@backstage/plugin-permission-common';
 import { PolicyQueryUser } from '@backstage/plugin-permission-node';
-import { taskCreatePermission } from '@backstage/plugin-scaffolder-common/alpha';
+import {
+  actionExecutePermission,
+  taskCreatePermission,
+} from '@backstage/plugin-scaffolder-common/alpha';
 import { PortalRegistry } from './portalRegistry';
 
 import { PortalPermissionPolicy } from './permissionPolicy';
@@ -20,6 +23,14 @@ function user(
 }
 
 describe('PortalPermissionPolicy', () => {
+  it('permits the Monolithic render action while keeping shell-like actions out of the allowlist', async () => {
+    const decision = await policy.handle(
+      { permission: actionExecutePermission },
+      user('user:default/backstage-admin'),
+    );
+    expect(JSON.stringify(decision)).toContain('fetch:template');
+    expect(JSON.stringify(decision)).not.toContain('fs:delete');
+  });
   it('allows Kubernetes reads only for a bound identity and denies its proxy', async () => {
     const registry = {
       identity: async (ref: string) =>

@@ -71,7 +71,9 @@ export class PortalPermissionPolicy implements PermissionPolicy {
       request.permission.name === 'kubernetes.clusters.read' ||
       request.permission.name === 'kubernetes.resources.read'
     )
-      return { result: identity ? AuthorizeResult.ALLOW : AuthorizeResult.DENY };
+      return {
+        result: identity ? AuthorizeResult.ALLOW : AuthorizeResult.DENY,
+      };
     if (isResourcePermission(request.permission, 'catalog-entity')) {
       if (request.permission.name !== 'catalog.entity.read')
         return { result: AuthorizeResult.DENY };
@@ -145,9 +147,11 @@ export class PortalPermissionPolicy implements PermissionPolicy {
           ...[
             'portal:microservice:render-app',
             'portal:microservice:render-gitops',
+            'fetch:template',
             'publish:github',
             'portal:microservice:reserve-gitops-path',
             'portal:github:provision-actions-secrets',
+            'portal:github:provision-monolithic-delivery',
             'portal:catalog:register',
           ].map(actionId =>
             scaffolderActionConditions.hasActionId({ actionId }),

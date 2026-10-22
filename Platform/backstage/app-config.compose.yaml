@@ -62,6 +62,10 @@ catalog:
       rules:
         - allow: [Template]
     - type: file
+      target: ./examples/templates/monolithic/template.yaml
+      rules:
+        - allow: [Template]
+    - type: file
       target: ./examples/org.yaml
       rules:
         - allow: [User, Group]

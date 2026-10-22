@@ -1,0 +1,104 @@
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: monolithic-docker
+  title: Monolithic Node.js application
+  description: One Node.js service in one repository with Docker Hub and SSH delivery
+  tags: [monolithic, nodejs, docker]
+spec:
+  owner: group:default/backstage-users
+  type: service
+  parameters:
+    - title: Application identity
+      required: [appName, description, owner, system]
+      properties:
+        appName:
+          title: Application name
+          type: string
+          minLength: 2
+          maxLength: 40
+          pattern: '^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$'
+          ui:field: EntityNamePicker
+          ui:autofocus: true
+        description:
+          title: Description
+          type: string
+          minLength: 10
+          maxLength: 200
+        owner:
+          title: Catalog owner
+          type: string
+          pattern: '^group:[a-z0-9._-]+/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$'
+          ui:field: OwnerPicker
+          ui:options:
+            catalogFilter: { kind: Group }
+        system:
+          title: System
+          type: string
+          pattern: '^system:[a-z0-9._-]+/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$'
+          ui:field: EntityPicker
+          ui:options:
+            catalogFilter: { kind: System }
+            defaultKind: System
+            defaultNamespace: default
+  steps:
+    - id: app-target
+      name: Resolve fixed central repository owner
+      action: portal:github:repo-target
+      input:
+        repositoryName: ${{ parameters.appName }}
+        catalogOwner: ${{ parameters.owner }}
+    - id: render-app
+      name: Render one Node.js application repository
+      action: fetch:template
+      input:
+        url: ./skeleton/app
+        targetPath: ./app
+        values:
+          appName: ${{ parameters.appName }}
+          description: ${{ parameters.description }}
+          owner: ${{ parameters.owner }}
+          system: ${{ parameters.system }}
+          githubOwner: ${{ steps['app-target'].output.repositoryOwner }}
+    - id: publish-app
+      name: Publish under the central GitHub owner
+      action: publish:github
+      input:
+        repoUrl: ${{ steps['app-target'].output.repoUrl }}
+        sourcePath: ./app
+        description: ${{ parameters.description }}
+        defaultBranch: main
+        repoVisibility: private
+    - id: provision-delivery
+      name: Provision Monolithic delivery credentials
+      action: portal:github:provision-monolithic-delivery
+      input:
+        repositoryName: ${{ parameters.appName }}
+        catalogOwner: ${{ parameters.owner }}
+    - id: register
+      name: Register the application component
+      action: portal:catalog:register
+      input:
+        repositoryName: ${{ parameters.appName }}
+        catalogOwner: ${{ parameters.owner }}
+        repoContentsUrl: ${{ steps['publish-app'].output.repoContentsUrl }}
+        catalogInfoPath: /catalog-info.yaml
+  output:
+    text:
+      - title: Delivery and recovery
+        content: >-
+          Repository `${{ steps['publish-app'].output.remoteUrl }}` and component
+          `${{ steps['register'].output.entityRef }}` were created. Fixed Docker Hub
+          public image repository `${{ steps['provision-delivery'].output.imageRepository }}`
+          and SSH credentials were provisioned and the initial workflow was
+          dispatched. If a later step fails, retry the same Backstage task
+          from its checkpoint; the guarded publisher reuses only a repository
+          carrying this task's marker, and catalog registration reuses the
+          exact location. Do not create a second repository or print secrets.
+    links:
+      - title: Application repository
+        icon: github
+        url: ${{ steps['publish-app'].output.remoteUrl }}
+      - title: Open in catalog
+        icon: catalog
+        entityRef: ${{ steps['register'].output.entityRef }}

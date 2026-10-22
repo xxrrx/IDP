@@ -165,6 +165,70 @@ export class GithubActionsSecretsApiClient
     );
   }
 
+  async upsertVariable(
+    owner: string,
+    repository: string,
+    name: string,
+    value: string,
+  ) {
+    const variables = await this.call(
+      `/repos/${owner}/${repository}/actions/variables?per_page=100`,
+    );
+    const exists = (variables.variables ?? []).some(
+      (variable: { name: string }) => variable.name === name,
+    );
+    await this.call(
+      exists
+        ? `/repos/${owner}/${repository}/actions/variables/${name}`
+        : `/repos/${owner}/${repository}/actions/variables`,
+      {
+        method: exists ? 'PATCH' : 'POST',
+        body: JSON.stringify({ name, value }),
+      },
+    );
+  }
+
+  async listVariableNames(owner: string, repository: string) {
+    const result = await this.call(
+      `/repos/${owner}/${repository}/actions/variables?per_page=100`,
+    );
+    return (result.variables ?? []).map(
+      (variable: { name: string }) => variable.name,
+    );
+  }
+
+  async validateMonolithicTarget(
+    owner: string,
+    repository: string,
+    catalogOwner: string,
+    taskId: string,
+  ): Promise<number> {
+    const [repo, marker, taskMarker, catalog, workflow] = await Promise.all([
+      this.call(`/repos/${owner}/${repository}`),
+      this.getTextFile(owner, repository, '.template-root'),
+      this.getTextFile(owner, repository, '.portal-provisioning-task'),
+      this.getTextFile(owner, repository, 'catalog-info.yaml'),
+      this.getTextFile(owner, repository, '.github/workflows/ci.yaml'),
+    ]);
+    if (
+      !Number.isSafeInteger(repo.id) ||
+      repo.id < 1 ||
+      repo.full_name !== `${owner}/${repository}` ||
+      marker.trim() !== 'app' ||
+      taskMarker.trim() !== taskId ||
+      !catalog
+        .split(/\r?\n/)
+        .some(line => line.trim() === `owner: ${catalogOwner}`) ||
+      !workflow.includes("vars.IMAGE_CI_ENABLED == 'true'") ||
+      !workflow.includes('scripts/deploy-ssh.sh')
+    ) {
+      throw new Error(
+        'Repository is not the expected task-owned Monolithic target',
+      );
+    }
+    return repo.id;
+  }
+
   async enableImageCi(owner: string, repository: string) {
     const variables = await this.call(
       `/repos/${owner}/${repository}/actions/variables?per_page=100`,
@@ -211,7 +275,7 @@ export async function encryptGithubSecret(value: string, publicKey: string) {
   return sodium.to_base64(encryptedBytes, sodium.base64_variants.ORIGINAL);
 }
 
-function requireCatalogUser(
+export function requireCatalogUser(
   ctx: {
     user?: { ref?: string; entity?: UserEntity };
   },

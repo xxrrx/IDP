@@ -22,6 +22,7 @@ import {
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createProvisionGithubActionsSecretsAction } from './scaffolderGithubSecrets';
+import { createProvisionMonolithicDeliveryAction } from './scaffolderMonolithicSecrets';
 import { PortalRegistry, portalRegistryRef } from './portalRegistry';
 import { guardProjectAction } from './portalProjectGuard';
 
@@ -290,10 +291,15 @@ export function guardCentralGithubPublishAction(
             'Project does not belong to this scaffolder task',
           );
       }
-      const existing = await existingClient?.inspect(
-        owner,
-        repositoryValues[0],
-      );
+      const repositoryUrl = `https://github.com/${owner}/${repositoryValues[0]}`;
+      let existing: Awaited<ReturnType<ExistingAppRepositoryClient['inspect']>>;
+      try {
+        existing = await existingClient?.inspect(owner, repositoryValues[0]);
+      } catch {
+        throw new InputError(
+          `Application publication failed (taskId=${ctx.task.id}, phase=inspect-existing, repository=${repositoryUrl}). Inspect the central repository and its task marker before retrying this task; no repository was overwritten`,
+        );
+      }
       if (existing) {
         const existingOwner = existing.catalogInfo
           .split(/\r?\n/)
@@ -307,7 +313,7 @@ export function guardCentralGithubPublishAction(
           !authorizedGroups.includes(existingOwner)
         ) {
           throw new InputError(
-            `Application repository collision at ${existing.htmlUrl}; existing content is not owned by this app request`,
+            `Application repository collision (taskId=${ctx.task.id}, phase=inspect-existing, repository=${repositoryUrl}). Existing content is not owned by this app request; choose another name or resolve ownership without overwriting this repository`,
           );
         }
         ctx.output('remoteUrl', existing.htmlUrl);
@@ -358,7 +364,7 @@ export function guardCentralGithubPublishAction(
         );
       } catch {
         throw new InputError(
-          `Central GitHub publication failed (taskId=${ctx.task.id}, repository=${owner}/${repositoryValues[0]}). Check backend credential permissions for repository creation, workflow files and branch rules, then retry the failed task`,
+          `Central GitHub publication failed (taskId=${ctx.task.id}, phase=publish, repository=${repositoryUrl}). The repository may have been created before the failure; inspect its task marker, then retry the same task. Check backend credential permissions for repository creation, workflow files and branch rules`,
         );
       }
     },
@@ -527,6 +533,26 @@ export default createBackendModule({
               dockerHubToken: config.getOptionalString(
                 'scaffolder.dockerHub.token',
               ),
+            }),
+            registry,
+            'repositoryName',
+          ),
+          guardProjectAction(
+            createProvisionMonolithicDeliveryAction({
+              centralOwner: options.centralOwner,
+              githubToken: githubDotCom?.getOptionalString('token'),
+              dockerHubUsername: config.getOptionalString(
+                'scaffolder.dockerHub.account',
+              ),
+              dockerHubToken: config.getOptionalString(
+                'scaffolder.dockerHub.token',
+              ),
+              sshPrivateKeyBase64: process.env.MONO_SSH_PRIVATE_KEY_B64,
+              sshKnownHostsBase64: process.env.MONO_SSH_KNOWN_HOSTS_B64,
+              sshHost: process.env.MONO_SSH_HOST,
+              sshUser: process.env.MONO_SSH_USER,
+              sshPort: process.env.MONO_SSH_PORT,
+              registry,
             }),
             registry,
             'repositoryName',

@@ -26,7 +26,7 @@ def create_handler(version=None, logger=None):
             elif route == "/health":
                 status, body, content_type = 200, b'{"status":"ok"}', "application/json"
             elif route == "/version":
-                status, body, content_type = 200, json.dumps({"version": version}).encode(), "application/json"
+                status, body, content_type = 200, json.dumps({"version": version}, separators=(",", ":")).encode(), "application/json"
             else:
                 status, body, content_type = 404, b'{"error":"not found"}', "application/json"
             self.send_response(status)

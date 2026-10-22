@@ -145,6 +145,7 @@ export class PortalPermissionPolicy implements PermissionPolicy {
             actionId: 'portal:github:repo-target',
           }),
           ...[
+            'portal:monolithic:render-app',
             'portal:microservice:render-app',
             'portal:microservice:render-gitops',
             'fetch:template',

@@ -28,6 +28,7 @@ describe('PortalPermissionPolicy', () => {
       { permission: actionExecutePermission },
       user('user:default/backstage-admin'),
     );
+    expect(JSON.stringify(decision)).toContain('portal:monolithic:render-app');
     expect(JSON.stringify(decision)).toContain('fetch:template');
     expect(JSON.stringify(decision)).not.toContain('fs:delete');
   });

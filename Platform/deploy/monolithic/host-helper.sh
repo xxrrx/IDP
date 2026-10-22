@@ -75,11 +75,13 @@ run_container() {
 }
 
 healthy() {
-  local expected_sha=$1 result version
+  local expected_sha=$1 result version result_compact version_compact
   for _ in {1..12}; do
     result=$(curl --fail --silent --max-time 2 "http://127.0.0.1:${host_port}/health" 2>/dev/null || true)
     version=$(curl --fail --silent --max-time 2 "http://127.0.0.1:${host_port}/version" 2>/dev/null || true)
-    if [[ $result == *'"status":"ok"'* && $version == *"\"version\":\"${expected_sha}\""* ]]; then return 0; fi
+    result_compact=${result//[[:space:]]/}
+    version_compact=${version//[[:space:]]/}
+    if [[ $result_compact == *'"status":"ok"'* && $version_compact == *"\"version\":\"${expected_sha}\""* ]]; then return 0; fi
     sleep 2
   done
   return 1

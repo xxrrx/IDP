@@ -2,15 +2,15 @@ apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 metadata:
   name: monolithic-docker
-  title: Monolithic Node.js application
-  description: One Node.js service in one repository with Docker Hub and SSH delivery
-  tags: [monolithic, nodejs, docker]
+  title: Monolithic application
+  description: One Node.js, Python or Java application in one repository with Docker Hub and SSH delivery
+  tags: [monolithic, nodejs, python, java, docker]
 spec:
   owner: group:default/backstage-users
   type: service
   parameters:
     - title: Application identity
-      required: [appName, description, owner, system]
+      required: [appName, description, owner, system, runtime]
       properties:
         appName:
           title: Application name
@@ -41,6 +41,12 @@ spec:
             catalogFilter: { kind: System }
             defaultKind: System
             defaultNamespace: default
+        runtime:
+          title: Runtime
+          type: string
+          default: nodejs
+          enum: [nodejs, python, java]
+          enumNames: [Node.js 22, Python 3.12, Java 21]
   steps:
     - id: app-target
       name: Resolve fixed central repository owner
@@ -49,17 +55,14 @@ spec:
         repositoryName: ${{ parameters.appName }}
         catalogOwner: ${{ parameters.owner }}
     - id: render-app
-      name: Render one Node.js application repository
-      action: fetch:template
+      name: Render selected application runtime
+      action: portal:monolithic:render-app
       input:
-        url: ./skeleton/app
-        targetPath: ./app
-        values:
-          appName: ${{ parameters.appName }}
-          description: ${{ parameters.description }}
-          owner: ${{ parameters.owner }}
-          system: ${{ parameters.system }}
-          githubOwner: ${{ steps['app-target'].output.repositoryOwner }}
+        appName: ${{ parameters.appName }}
+        description: ${{ parameters.description }}
+        owner: ${{ parameters.owner }}
+        system: ${{ parameters.system }}
+        runtime: ${{ parameters.runtime }}
     - id: publish-app
       name: Publish under the central GitHub owner
       action: publish:github

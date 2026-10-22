@@ -18,6 +18,7 @@ import {
 import { createRetryingCatalogRegisterAction } from './scaffolderCatalogRegister';
 import { portalRegistryRef } from './portalRegistry';
 import { guardProjectAction } from './portalProjectGuard';
+import { createRenderMonolithicAppAction } from './scaffolderMonolithicApp';
 
 export default createBackendModule({
   pluginId: 'scaffolder',
@@ -46,6 +47,13 @@ export default createBackendModule({
         );
         const gitopsToken = config.getOptionalString('scaffolder.gitops.token');
         scaffolderActions.addActions(
+          createRenderMonolithicAppAction({
+            registry,
+            render,
+            githubOwner: config.getOptionalString(
+              'scaffolder.github.centralOwner',
+            ),
+          }),
           createRenderMicroserviceAppAction({
             registry,
             render,

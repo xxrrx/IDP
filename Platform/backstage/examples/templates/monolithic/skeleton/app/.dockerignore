@@ -1,5 +1,9 @@
 .git
 node_modules
+__pycache__
+*.pyc
+.venv
+classes
 npm-debug.log
 coverage
 .env*

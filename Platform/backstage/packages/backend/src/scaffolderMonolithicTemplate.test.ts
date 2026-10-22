@@ -1,11 +1,19 @@
 import { ConfigReader } from '@backstage/config';
 import { ScmIntegrations } from '@backstage/integration';
 import { createFetchTemplateAction } from '@backstage/plugin-scaffolder-backend';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import YAML from 'yaml';
+import { createRenderMonolithicAppAction } from './scaffolderMonolithicApp';
 
 const templatePath = path.resolve(
   __dirname,
@@ -13,17 +21,22 @@ const templatePath = path.resolve(
 );
 
 describe('monolithic blueprint', () => {
-  it('uses the guarded central owner and renders exactly one isolated app root', async () => {
+  it('uses the guarded central owner and exposes three runtimes', async () => {
     const descriptor = YAML.parse(await readFile(templatePath, 'utf8'));
     expect(descriptor.metadata.name).toBe('monolithic-docker');
     expect(descriptor.spec.parameters[0].properties).not.toHaveProperty(
       'githubOwner',
     );
+    expect(descriptor.spec.parameters[0].properties.runtime.enum).toEqual([
+      'nodejs',
+      'python',
+      'java',
+    ]);
     expect(
       descriptor.spec.steps.map((step: { action: string }) => step.action),
     ).toEqual([
       'portal:github:repo-target',
-      'fetch:template',
+      'portal:monolithic:render-app',
       'publish:github',
       'portal:github:provision-monolithic-delivery',
       'portal:catalog:register',
@@ -32,100 +45,200 @@ describe('monolithic blueprint', () => {
     expect(descriptor.spec.steps[2].input.repoUrl).toContain(
       "steps['app-target'].output.repoUrl",
     );
-    expect(descriptor.spec.steps[1].input.values.githubOwner).toContain(
-      "steps['app-target'].output.repositoryOwner",
+    expect(descriptor.spec.steps[1].input.runtime).toBe(
+      '${{ parameters.runtime }}',
     );
     expect(descriptor.spec.output.text[0].content).toContain(
       "steps['provision-delivery'].output.imageRepository",
     );
+  });
 
-    const workspacePath = await mkdtemp(path.join(os.tmpdir(), 'mono-render-'));
-    try {
-      const action = createFetchTemplateAction({
-        integrations: ScmIntegrations.fromConfig(new ConfigReader({})),
-        reader: {
-          readTree: async () => {
-            throw new Error('local render must not use URL reader');
+  it.each(['nodejs', 'python', 'java'])(
+    'renders one isolated %s app root with shared delivery files',
+    async runtime => {
+      const workspacePath = await mkdtemp(
+        path.join(os.tmpdir(), 'mono-render-'),
+      );
+      try {
+        const fetch = createFetchTemplateAction({
+          integrations: ScmIntegrations.fromConfig(new ConfigReader({})),
+          reader: {
+            readTree: async () => {
+              throw new Error('local render must not use URL reader');
+            },
+          } as never,
+        });
+        const action = createRenderMonolithicAppAction({
+          githubOwner: 'central-platform',
+          render: async ({ ctx, url, targetPath, values }) => {
+            await fetch.handler({
+              ...ctx,
+              input: { url, targetPath, values },
+              output: () => undefined,
+            });
           },
-        } as never,
-      });
-      await action.handler({
-        input: {
-          url: './skeleton/app',
-          targetPath: './app',
-          values: {
+        });
+        await action.handler({
+          input: {
             appName: 'orders-mono',
-            description: 'Orders: one Node.js application',
+            description: 'Orders: one application',
             owner: 'group:default/platform',
             system: 'system:default/commerce',
-            githubOwner: 'central-platform',
+            runtime,
           },
+          workspacePath,
+          templateInfo: { baseUrl: pathToFileURL(templatePath).href },
+          task: { id: 'mono-render-test' },
+          logger: new Proxy({}, { get: () => jest.fn() }),
+          checkpoint: async ({ fn }: { fn: () => Promise<unknown> }) => fn(),
+          output: () => undefined,
+          createTemporaryDirectory: async () =>
+            mkdtemp(path.join(os.tmpdir(), 'mono-fetch-')),
+          getInitiatorCredentials: async () => ({
+            principal: { type: 'none' },
+          }),
+        } as never);
+        const app = path.join(workspacePath, 'app');
+        expect(await readdir(workspacePath)).toEqual(['app']);
+        const catalog = YAML.parse(
+          await readFile(path.join(app, 'catalog-info.yaml'), 'utf8'),
+        );
+        expect(catalog.metadata.name).toBe('orders-mono');
+        expect(catalog.metadata.description).toBe('Orders: one application');
+        expect(catalog.metadata.annotations['github.com/project-slug']).toBe(
+          'central-platform/orders-mono',
+        );
+        expect(catalog.spec.owner).toBe('group:default/platform');
+        expect(await readFile(path.join(app, '.template-root'), 'utf8')).toBe(
+          'app\n',
+        );
+        const workflow = YAML.parse(
+          await readFile(path.join(app, '.github/workflows/ci.yaml'), 'utf8'),
+        );
+        expect(workflow.on.push.branches).toEqual(['main']);
+        expect(workflow.on.pull_request.branches).toEqual(['main']);
+        expect(workflow.permissions).toEqual({ contents: 'read' });
+        expect(workflow.jobs.test.steps[1].run).toContain(
+          'docker build --target test',
+        );
+        expect(workflow.jobs.build.needs).toBe('test');
+        expect(workflow.jobs.build.if).toContain(
+          "vars.IMAGE_CI_ENABLED == 'true'",
+        );
+        expect(workflow.jobs.build.if).toContain(
+          "github.ref == 'refs/heads/main'",
+        );
+        const build = workflow.jobs.build.steps.find(
+          (step: { id?: string }) => step.id === 'image',
+        );
+        expect(
+          workflow.jobs.build.steps.some(
+            (step: { uses?: string }) =>
+              step.uses === 'docker/setup-buildx-action@v3',
+          ),
+        ).toBe(true);
+        expect(build.with.tags).toBe(
+          'docker.io/${{ secrets.DOCKERHUB_USERNAME }}/orders-mono:${{ github.sha }}',
+        );
+        expect(build.with['build-args']).toContain(
+          'SOURCE_SHA=${{ github.sha }}',
+        );
+        expect(workflow.concurrency['cancel-in-progress']).toBe(false);
+        expect(workflow.jobs.deploy.needs).toBe('build');
+        const deploy = workflow.jobs.deploy.steps.find(
+          (step: { name?: string }) =>
+            step.name === 'Deploy and verify version over pinned SSH',
+        );
+        expect(deploy.env.MONO_SSH_KNOWN_HOSTS).toBe(
+          '${{ secrets.MONO_SSH_KNOWN_HOSTS }}',
+        );
+        expect(deploy.env.IMAGE_DIGEST).toBe(
+          '${{ needs.build.outputs.digest }}',
+        );
+        expect(deploy.run).toContain('scripts/deploy-ssh.sh');
+        expect(await readdir(app)).not.toContain('services');
+        expect(await readdir(app)).not.toContain('gitops');
+        expect(await readdir(app)).toContain('Dockerfile');
+        if (runtime === 'nodejs') {
+          expect(await readdir(app)).toContain('package.json');
+          expect(await readdir(app)).not.toContain('tests');
+        } else if (runtime === 'python') {
+          expect(await readdir(app)).toContain('tests');
+          expect(await readdir(app)).not.toContain('package.json');
+        } else {
+          expect(await readdir(app)).toContain('test');
+          expect(await readdir(app)).not.toContain('package.json');
+        }
+      } finally {
+        await rm(workspacePath, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('rejects an unexpected runtime before reading a template path', async () => {
+    const render = jest.fn();
+    const action = createRenderMonolithicAppAction({
+      githubOwner: 'central-platform',
+      render,
+    });
+    await expect(
+      action.handler({
+        input: {
+          appName: 'orders-mono',
+          description: 'Orders application',
+          owner: 'group:default/platform',
+          system: 'system:default/commerce',
+          runtime: '../microservice',
         },
-        workspacePath,
-        templateInfo: { baseUrl: pathToFileURL(templatePath).href },
-        task: { id: 'mono-render-test' },
-        logger: new Proxy({}, { get: () => jest.fn() }),
-        checkpoint: async ({ fn }: { fn: () => Promise<unknown> }) => fn(),
-        output: () => undefined,
-        createTemporaryDirectory: async () =>
-          mkdtemp(path.join(os.tmpdir(), 'mono-fetch-')),
-        getInitiatorCredentials: async () => ({ principal: { type: 'none' } }),
-      } as never);
-      const app = path.join(workspacePath, 'app');
-      expect(await readdir(workspacePath)).toEqual(['app']);
-      const catalog = YAML.parse(
-        await readFile(path.join(app, 'catalog-info.yaml'), 'utf8'),
-      );
-      expect(catalog.metadata.name).toBe('orders-mono');
-      expect(catalog.metadata.description).toBe(
-        'Orders: one Node.js application',
-      );
-      expect(catalog.metadata.annotations['github.com/project-slug']).toBe(
-        'central-platform/orders-mono',
-      );
-      expect(catalog.spec.owner).toBe('group:default/platform');
-      expect(await readFile(path.join(app, '.template-root'), 'utf8')).toBe(
-        'app\n',
-      );
-      const workflow = YAML.parse(
-        await readFile(path.join(app, '.github/workflows/ci.yaml'), 'utf8'),
-      );
-      expect(workflow.on.push.branches).toEqual(['main']);
-      expect(workflow.permissions).toEqual({ contents: 'read' });
-      expect(workflow.jobs.build.if).toContain(
-        "vars.IMAGE_CI_ENABLED == 'true'",
-      );
-      expect(workflow.jobs.build.if).toContain(
-        "github.ref == 'refs/heads/main'",
-      );
-      const build = workflow.jobs.build.steps.find(
-        (step: { id?: string }) => step.id === 'image',
-      );
-      expect(
-        workflow.jobs.build.steps.some(
-          (step: { uses?: string }) =>
-            step.uses === 'docker/setup-buildx-action@v3',
+      } as never),
+    ).rejects.toThrow('Unsupported Monolithic runtime');
+    expect(render).not.toHaveBeenCalled();
+  });
+
+  it('cleans a failed runtime render so the same workspace can retry', async () => {
+    const workspacePath = await mkdtemp(path.join(os.tmpdir(), 'mono-retry-'));
+    let failRuntime = true;
+    const render = jest.fn(async ({ url, targetPath }) => {
+      const target = path.resolve(workspacePath, targetPath);
+      await mkdir(target, { recursive: true });
+      if (url.endsWith('/python') && failRuntime) {
+        throw new Error('controlled runtime render failure');
+      }
+      await writeFile(
+        path.join(
+          target,
+          url.endsWith('/app') ? '.template-root' : 'Dockerfile',
         ),
-      ).toBe(true);
-      expect(build.with.tags).toBe(
-        'docker.io/${{ secrets.DOCKERHUB_USERNAME }}/orders-mono:${{ github.sha }}',
+        'fixture',
       );
-      expect(build.with['build-args']).toContain(
-        'SOURCE_SHA=${{ github.sha }}',
+    });
+    const action = createRenderMonolithicAppAction({
+      githubOwner: 'central-platform',
+      render,
+    });
+    const context = {
+      workspacePath,
+      input: {
+        appName: 'orders-mono',
+        description: 'Orders application',
+        owner: 'group:default/platform',
+        system: 'system:default/commerce',
+        runtime: 'python',
+      },
+      output: jest.fn(),
+    };
+    try {
+      await expect(action.handler(context as never)).rejects.toThrow(
+        'controlled runtime render failure',
       );
-      expect(workflow.concurrency['cancel-in-progress']).toBe(false);
-      expect(workflow.jobs.deploy.needs).toBe('build');
-      const deploy = workflow.jobs.deploy.steps.find(
-        (step: { name?: string }) =>
-          step.name === 'Deploy and verify version over pinned SSH',
-      );
-      expect(deploy.env.MONO_SSH_KNOWN_HOSTS).toBe(
-        '${{ secrets.MONO_SSH_KNOWN_HOSTS }}',
-      );
-      expect(deploy.env.IMAGE_DIGEST).toBe('${{ needs.build.outputs.digest }}');
-      expect(deploy.run).toContain('scripts/deploy-ssh.sh');
-      expect(await readdir(app)).not.toContain('services');
-      expect(await readdir(app)).not.toContain('gitops');
+      expect(await readdir(workspacePath)).toEqual([]);
+      failRuntime = false;
+      await action.handler(context as never);
+      expect(await readdir(workspacePath)).toEqual(['app']);
+      expect(await readdir(path.join(workspacePath, 'app'))).toEqual([
+        '.template-root',
+        'Dockerfile',
+      ]);
     } finally {
       await rm(workspacePath, { recursive: true, force: true });
     }

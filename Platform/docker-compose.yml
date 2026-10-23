@@ -76,6 +76,7 @@ services:
       AUTH_SESSION_SECRET: ${AUTH_SESSION_SECRET:?Run scripts/prepare-local-env.py or configure AUTH_SESSION_SECRET in .env}
     command: ["node", "packages/backend", "--config", "app-config.yaml", "--config", "app-config.compose.yaml"]
     volumes:
+      - ./backstage/app-config.yaml:/app/app-config.yaml:ro
       - ./backstage/app-config.compose.yaml:/app/app-config.compose.yaml:ro
       - ./backstage/examples:/app/examples:ro
     ports:

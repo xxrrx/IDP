@@ -7,21 +7,27 @@ import {
   GithubActionsSecretsClient,
 } from './scaffolderGithubSecrets';
 
-// Explicit opt-in: this calls only read-only GitHub endpoints with a private,
-// repository-scoped credential and never runs in the ordinary test suite.
+// Explicit opt-in acceptance test. It reads the live app repository and
+// Actions metadata, but replaces every mutation with a local recorder. This
+// proves denial and same-step recovery without rotating secrets, changing the
+// CI gate, or dispatching a production workflow.
 const credentialPath = resolve(
   __dirname,
   '../../../../.secrets/github-o03-limited-token',
 );
 const describeLive =
-  process.env.O03_LIVE_SECRETS_TEST === '1' && existsSync(credentialPath)
+  process.env.O03_LIVE_SECRETS_TEST === '1' &&
+  existsSync(credentialPath) &&
+  process.env.O03_MICRO_CENTRAL_TOKEN?.trim()
     ? describe
     : describe.skip;
 
-describeLive('O03 controlled live Actions Secrets permission denial', () => {
-  it('stops before writes and reports get-public-key HTTP 403', async () => {
+describeLive('O03 controlled Microservice secret API failure and retry', () => {
+  it('fails with the scoped token, then verifies recovery without mutations', async () => {
     const limitedToken = readFileSync(credentialPath, 'utf8').trim();
+    const centralToken = process.env.O03_MICRO_CENTRAL_TOKEN!.trim();
     expect(limitedToken).toBeTruthy();
+    expect(centralToken).toBeTruthy();
     const requests: string[] = [];
     const readOnlyRequest = (url: string, init?: RequestInit) => {
       const parsed = new URL(url);
@@ -97,5 +103,69 @@ describeLive('O03 controlled live Actions Secrets permission denial', () => {
       ]),
     );
     expect(requests).toHaveLength(4);
+
+    const centralClient = new GithubActionsSecretsApiClient(centralToken);
+    const observedMutations: string[] = [];
+    const recoveryClient: GithubActionsSecretsClient = {
+      validateProvisionTarget: (...args) =>
+        centralClient.validateProvisionTarget(...args),
+      getPublicKey: (...args) => centralClient.getPublicKey(...args),
+      putSecret: async ({ name }) => {
+        observedMutations.push(`put-secret:${name}`);
+      },
+      listSecretNames: (...args) => centralClient.listSecretNames(...args),
+      enableImageCi: async () => {
+        observedMutations.push('enable-image-ci');
+      },
+      dispatchBootstrap: async () => {
+        observedMutations.push('dispatch');
+      },
+    };
+    const recoveryOutput = jest.fn();
+    const recoveryAction = createProvisionGithubActionsSecretsAction({
+      centralOwner: 'Ch3nT0',
+      dockerHubUsername: 'read-only-fixture',
+      dockerHubToken: 'read-only-fixture',
+      client: recoveryClient,
+      encrypt: async value => `not-sent:${value.length}`,
+      sleep: async () => undefined,
+    }) as unknown as TemplateAction;
+
+    await recoveryAction.handler({
+      input: {
+        repositoryName: 'k05-rbac-1019a',
+        catalogOwner: 'group:default/backstage-users',
+      },
+      task: { id: 'o03-read-only-fixture' },
+      output: recoveryOutput,
+      logger: { info: jest.fn() },
+      user: {
+        ref: 'user:default/k05-user-a',
+        entity: {
+          apiVersion: 'backstage.io/v1alpha1',
+          kind: 'User',
+          metadata: { name: 'k05-user-a' },
+          spec: { memberOf: ['backstage-users'] },
+        },
+      },
+    } as never);
+
+    expect(observedMutations).toEqual([
+      'put-secret:DOCKERHUB_USERNAME',
+      'put-secret:DOCKERHUB_TOKEN',
+      'enable-image-ci',
+      'dispatch',
+    ]);
+    expect(recoveryOutput).toHaveBeenCalledWith('imageCiEnabled', true);
+    expect(recoveryOutput).toHaveBeenCalledWith(
+      'repositoryUrl',
+      'https://github.com/Ch3nT0/k05-rbac-1019a',
+    );
+    expect(JSON.stringify(recoveryOutput.mock.calls)).not.toContain(
+      limitedToken,
+    );
+    expect(JSON.stringify(recoveryOutput.mock.calls)).not.toContain(
+      centralToken,
+    );
   });
 });

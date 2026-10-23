@@ -45,6 +45,38 @@ async function run(input = baseInput, workspacePath?: string) {
 }
 
 describe('portal:microservice:render-app', () => {
+  it('enables task recovery before advertising checkpoint retry', async () => {
+    const config = YAML.parse(
+      await readFile(
+        path.resolve(__dirname, '../../../app-config.yaml'),
+        'utf8',
+      ),
+    );
+    const template = YAML.parse(
+      await readFile(
+        path.resolve(
+          __dirname,
+          '../../../examples/templates/microservice/template.yaml',
+        ),
+        'utf8',
+      ),
+    );
+    const stepIds = template.spec.steps.map((step: { id: string }) => step.id);
+
+    expect(config.scaffolder.taskRecovery.enabled).toBe(true);
+    expect(stepIds.indexOf('provision-actions-secrets')).toBeGreaterThan(
+      stepIds.indexOf('reserve-gitops-path'),
+    );
+    expect(template.spec.output.text).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          title: 'Retry and recovery',
+          content: expect.stringContaining('checkpoint'),
+        }),
+      ]),
+    );
+  });
+
   it('renders one app root and one isolated directory per service', async () => {
     const render = await run();
     expect(render.mock.calls.map(call => call[0].targetPath)).toEqual([

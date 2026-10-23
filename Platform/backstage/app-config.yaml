@@ -191,6 +191,10 @@ auth:
 
 scaffolder:
   # see https://backstage.io/docs/features/software-templates/configuration for software template options
+  # Persist completed step state so an operator retry resumes at the failed
+  # step instead of republishing repositories or reserving GitOps paths again.
+  taskRecovery:
+    enabled: true
   github:
     # Fixed backend value. Templates must obtain repoUrl from
     # portal:github:repo-target and must never expose the owner as a parameter.

@@ -5,18 +5,43 @@ import type { PortalProject } from './portalRegistry';
 import { redactTelemetry } from './aiOps';
 
 type Pod = {
-  metadata?: { name?: string; labels?: Record<string, string> };
+  metadata?: {
+    name?: string;
+    labels?: Record<string, string>;
+    creationTimestamp?: string;
+  };
   spec?: { containers?: { name?: string }[] };
   status?: {
     phase?: string;
     reason?: string;
-    containerStatuses?: { name?: string; ready?: boolean; restartCount?: number; state?: { waiting?: { reason?: string } } }[];
+    startTime?: string;
+    containerStatuses?: {
+      name?: string;
+      ready?: boolean;
+      restartCount?: number;
+      image?: string;
+      imageID?: string;
+      state?: { waiting?: { reason?: string } };
+    }[];
   };
 };
 type Deployment = {
-  metadata?: { name?: string; labels?: Record<string, string> };
-  spec?: { replicas?: number };
-  status?: { availableReplicas?: number; readyReplicas?: number };
+  metadata?: {
+    name?: string;
+    labels?: Record<string, string>;
+    creationTimestamp?: string;
+    generation?: number;
+  };
+  spec?: {
+    replicas?: number;
+    template?: { spec?: { containers?: { name?: string; image?: string }[] } };
+  };
+  status?: {
+    availableReplicas?: number;
+    readyReplicas?: number;
+    observedGeneration?: number;
+    conditions?: { lastUpdateTime?: string }[];
+  };
 };
 
 const dnsName = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -40,13 +65,25 @@ export class KubernetesWorkloadReader {
       readFile(this.options.caFile),
     ]);
     const url = new URL(path, this.options.url);
-    if (url.protocol !== 'https:') throw new Error('Kubernetes API requires TLS');
+    if (url.protocol !== 'https:')
+      throw new Error('Kubernetes API requires TLS');
     return new Promise<string>((resolve, reject) => {
       const req = httpsRequest(
         url,
-        { method: 'GET', ca, headers: { Authorization: `Bearer ${token.trim()}`, Accept: 'application/json' }, timeout: 8000 },
+        {
+          method: 'GET',
+          ca,
+          headers: {
+            Authorization: `Bearer ${token.trim()}`,
+            Accept: 'application/json',
+          },
+          timeout: 8000,
+        },
         response => {
-          if ((response.statusCode ?? 500) < 200 || (response.statusCode ?? 500) >= 300) {
+          if (
+            (response.statusCode ?? 500) < 200 ||
+            (response.statusCode ?? 500) >= 300
+          ) {
             response.resume();
             reject(new Error(`Kubernetes API returned ${response.statusCode}`));
             return;
@@ -61,40 +98,59 @@ export class KubernetesWorkloadReader {
             }
             chunks.push(chunk);
           });
-          response.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+          response.on('end', () =>
+            resolve(Buffer.concat(chunks).toString('utf8')),
+          );
           response.on('error', reject);
         },
       );
-      req.on('timeout', () => req.destroy(new Error('Kubernetes API timed out')));
+      req.on('timeout', () =>
+        req.destroy(new Error('Kubernetes API timed out')),
+      );
       req.on('error', reject);
       req.end();
     });
   }
 
   private validate(project: PortalProject, service: string) {
-    if (!dnsName.test(project.appName) || project.namespace !== `demo-${project.appName}`)
+    if (
+      !dnsName.test(project.appName) ||
+      project.namespace !== `demo-${project.appName}`
+    )
       throw new InputError('Invalid project namespace');
     if (!dnsName.test(service) || !project.services.includes(service))
       throw new NotAllowedError('Service access denied');
   }
 
   private async listPods(project: PortalProject) {
-    const selector = encodeURIComponent(`app.kubernetes.io/part-of=${project.appName}`);
-    const body = await this.get(`/api/v1/namespaces/${project.namespace}/pods?labelSelector=${selector}`, 1_048_576);
+    const selector = encodeURIComponent(
+      `app.kubernetes.io/part-of=${project.appName}`,
+    );
+    const body = await this.get(
+      `/api/v1/namespaces/${project.namespace}/pods?labelSelector=${selector}`,
+      1_048_576,
+    );
     const parsed = JSON.parse(body) as { items?: Pod[] };
-    if (!Array.isArray(parsed.items)) throw new Error('Invalid Kubernetes pod list');
+    if (!Array.isArray(parsed.items))
+      throw new Error('Invalid Kubernetes pod list');
     return parsed.items;
   }
 
   async overview(project: PortalProject, service: string) {
     this.validate(project, service);
-    const selector = encodeURIComponent(`app.kubernetes.io/part-of=${project.appName}`);
+    const selector = encodeURIComponent(
+      `app.kubernetes.io/part-of=${project.appName}`,
+    );
     const [pods, deploymentBody] = await Promise.all([
       this.listPods(project),
-      this.get(`/apis/apps/v1/namespaces/${project.namespace}/deployments?labelSelector=${selector}`, 1_048_576),
+      this.get(
+        `/apis/apps/v1/namespaces/${project.namespace}/deployments?labelSelector=${selector}`,
+        1_048_576,
+      ),
     ]);
     const deployments = JSON.parse(deploymentBody) as { items?: Deployment[] };
-    if (!Array.isArray(deployments.items)) throw new Error('Invalid Kubernetes deployment list');
+    if (!Array.isArray(deployments.items))
+      throw new Error('Invalid Kubernetes deployment list');
     const label = `${project.appName}-${service}`;
     return {
       observedAt: new Date().toISOString(),
@@ -102,23 +158,50 @@ export class KubernetesWorkloadReader {
       service,
       namespace: project.namespace,
       deployments: deployments.items
-        .filter(item => item.metadata?.labels?.['app.kubernetes.io/name'] === label)
-        .map(item => ({
-          name: item.metadata?.name ?? '',
-          desired: item.spec?.replicas ?? 1,
-          ready: item.status?.readyReplicas ?? 0,
-          available: item.status?.availableReplicas ?? 0,
-        })),
+        .filter(
+          item => item.metadata?.labels?.['app.kubernetes.io/name'] === label,
+        )
+        .map(item => {
+          const container =
+            item.spec?.template?.spec?.containers?.find(
+              candidate => candidate.name === service,
+            ) ?? item.spec?.template?.spec?.containers?.[0];
+          const updatedAt = (item.status?.conditions ?? [])
+            .map(condition => condition.lastUpdateTime)
+            .filter((value): value is string => Boolean(value))
+            .sort()
+            .at(-1);
+          return {
+            name: item.metadata?.name ?? '',
+            desired: item.spec?.replicas ?? 1,
+            ready: item.status?.readyReplicas ?? 0,
+            available: item.status?.availableReplicas ?? 0,
+            image: container?.image ?? '',
+            generation: item.metadata?.generation ?? 0,
+            observedGeneration: item.status?.observedGeneration ?? 0,
+            createdAt: item.metadata?.creationTimestamp ?? '',
+            updatedAt: updatedAt ?? '',
+          };
+        }),
       pods: pods
-        .filter(item => item.metadata?.labels?.['app.kubernetes.io/name'] === label)
+        .filter(
+          item => item.metadata?.labels?.['app.kubernetes.io/name'] === label,
+        )
         .map(item => ({
           name: item.metadata?.name ?? '',
           phase: item.status?.phase ?? 'Unknown',
-          reason: item.status?.reason ?? item.status?.containerStatuses?.[0]?.state?.waiting?.reason ?? '',
+          reason:
+            item.status?.reason ??
+            item.status?.containerStatuses?.[0]?.state?.waiting?.reason ??
+            '',
+          createdAt: item.metadata?.creationTimestamp ?? '',
+          startedAt: item.status?.startTime ?? '',
           containers: (item.status?.containerStatuses ?? []).map(container => ({
             name: container.name ?? '',
             ready: container.ready === true,
             restarts: container.restartCount ?? 0,
+            image: container.image ?? '',
+            imageId: container.imageID ?? '',
           })),
         })),
     };
@@ -129,14 +212,19 @@ export class KubernetesWorkloadReader {
     if (!podName.test(podNameInput) || podNameInput.length > 253)
       throw new InputError('Invalid pod name');
     const pods = await this.listPods(project);
-    const pod = pods.find(item =>
-      item.metadata?.name === podNameInput &&
-      item.metadata.labels?.['app.kubernetes.io/name'] === `${project.appName}-${service}` &&
-      item.spec?.containers?.some(container => container.name === service),
+    const pod = pods.find(
+      item =>
+        item.metadata?.name === podNameInput &&
+        item.metadata.labels?.['app.kubernetes.io/name'] ===
+          `${project.appName}-${service}` &&
+        item.spec?.containers?.some(container => container.name === service),
     );
     if (!pod) throw new NotAllowedError('Pod access denied');
     const path = `/api/v1/namespaces/${project.namespace}/pods/${podNameInput}/log?container=${service}&tailLines=100&timestamps=true&limitBytes=65536`;
     const raw = await this.get(path, 66_000);
-    return { pod: podNameInput, lines: redactTelemetry(raw, this.options.secrets, 65536) };
+    return {
+      pod: podNameInput,
+      lines: redactTelemetry(raw, this.options.secrets, 65536),
+    };
   }
 }

@@ -297,7 +297,7 @@ export function guardCentralGithubPublishAction(
         existing = await existingClient?.inspect(owner, repositoryValues[0]);
       } catch {
         throw new InputError(
-          `Application publication failed (taskId=${ctx.task.id}, phase=inspect-existing, repository=${repositoryUrl}). Inspect the central repository and its task marker before retrying this task; no repository was overwritten`,
+          `Application publication failed (taskId=${ctx.task.id}, phase=inspect-existing, repository=${repositoryUrl}). Repository state: unknown; this target URL does not confirm that the repository exists. Incomplete work: publish or same-task reuse confirmation, secret provisioning and catalog registration. Inspect the central repository and its task marker before retrying this task; no repository was overwritten`,
         );
       }
       if (existing) {
@@ -313,7 +313,7 @@ export function guardCentralGithubPublishAction(
           !authorizedGroups.includes(existingOwner)
         ) {
           throw new InputError(
-            `Application repository collision (taskId=${ctx.task.id}, phase=inspect-existing, repository=${repositoryUrl}). Existing content is not owned by this app request; choose another name or resolve ownership without overwriting this repository`,
+            `Application repository collision (taskId=${ctx.task.id}, phase=inspect-existing, repository=${repositoryUrl}). Repository state: existing foreign or unverifiable content. Incomplete work: publish ownership confirmation, secret provisioning and catalog registration. Existing content is not owned by this app request; choose another name or resolve ownership without overwriting this repository`,
           );
         }
         ctx.output('remoteUrl', existing.htmlUrl);
@@ -364,7 +364,7 @@ export function guardCentralGithubPublishAction(
         );
       } catch {
         throw new InputError(
-          `Central GitHub publication failed (taskId=${ctx.task.id}, phase=publish, repository=${repositoryUrl}). The repository may have been created before the failure; inspect its task marker, then retry the same task. Check backend credential permissions for repository creation, workflow files and branch rules`,
+          `Central GitHub publication failed (taskId=${ctx.task.id}, phase=publish, repository=${repositoryUrl}). Repository state: unknown; this target URL does not confirm creation and the repository may have been created before the response failed. Incomplete work: publish confirmation, secret provisioning and catalog registration. Inspect its task marker, then retry the same task. Check backend credential permissions for repository creation, workflow files and branch rules`,
         );
       }
     },

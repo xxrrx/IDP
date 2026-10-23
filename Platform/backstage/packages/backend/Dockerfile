@@ -45,7 +45,7 @@ RUN --mount=type=cache,target=/usr/local/share/.cache/yarn,sharing=locked \
 FROM node:22-bookworm-slim
 
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends libsqlite3-0 && \
+    apt-get install -y --no-install-recommends libsqlite3-0 openssh-client && \
     rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production

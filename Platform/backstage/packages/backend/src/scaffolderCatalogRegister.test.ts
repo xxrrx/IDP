@@ -130,7 +130,7 @@ describe('portal:catalog:register', () => {
 
     const result = run(catalog, 2);
     await expect(result).rejects.toThrow(
-      /taskId=catalog-task-1, phase=add-location.*retry this step.*HTTP 503/,
+      /taskId=catalog-task-1, phase=add-location, repository=https:\/\/github.com\/central-platform\/orders\/blob\/main, location=.*Repository state: already published.*Incomplete work: catalog location and entity confirmation.*retry this step.*HTTP 503/,
     );
     await expect(result).rejects.not.toThrow(sensitiveBody);
     expect(catalog.addLocation).toHaveBeenCalledTimes(2);

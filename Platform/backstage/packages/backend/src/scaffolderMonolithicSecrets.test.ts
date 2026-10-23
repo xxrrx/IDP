@@ -13,6 +13,7 @@ class MockClient implements MonolithicDeliveryClient {
   dispatches = 0;
   validations = 0;
   failPhase?: string;
+  failOncePhase?: string;
 
   async validateMonolithicTarget(
     _owner: string,
@@ -26,12 +27,18 @@ class MockClient implements MonolithicDeliveryClient {
     return 42;
   }
   async getPublicKey() {
+    if (this.failPhase === 'public-key')
+      throw Object.assign(new Error('sensitive upstream body'), {
+        status: 403,
+      });
     return { keyId: 'key-id', key: 'public-key' };
   }
   async putSecret(input: { name: string }) {
-    if (this.failPhase === input.name)
+    if (this.failPhase === input.name || this.failOncePhase === input.name) {
+      this.failOncePhase = undefined;
       throw new Error('sensitive upstream body');
-    this.secrets.push(input.name);
+    }
+    if (!this.secrets.includes(input.name)) this.secrets.push(input.name);
   }
   async listSecretNames() {
     return this.failPhase === 'missing-secret'
@@ -39,8 +46,11 @@ class MockClient implements MonolithicDeliveryClient {
       : this.secrets;
   }
   async upsertVariable(_owner: string, _repo: string, name: string) {
-    if (this.failPhase === name) throw new Error('sensitive upstream body');
-    this.variables.push(name);
+    if (this.failPhase === name || this.failOncePhase === name) {
+      this.failOncePhase = undefined;
+      throw new Error('sensitive upstream body');
+    }
+    if (!this.variables.includes(name)) this.variables.push(name);
   }
   async listVariableNames() {
     return this.variables;
@@ -194,12 +204,52 @@ describe('portal:github:provision-monolithic-delivery', () => {
     expect(JSON.stringify(first)).not.toContain('sensitive-');
   });
 
+  it('recovers a partial secret write on the same task without duplicates', async () => {
+    const client = new MockClient();
+    client.failOncePhase = 'MONO_SSH_PRIVATE_KEY';
+
+    const firstAttempt = run(client);
+    await expect(firstAttempt).rejects.toThrow(
+      /taskId=mono-task, phase=put-secret:MONO_SSH_PRIVATE_KEY.*MONO_SSH_PRIVATE_KEY may be missing.*backend-or-network/,
+    );
+    await expect(firstAttempt).rejects.not.toThrow('sensitive upstream body');
+    expect(client.secrets).toEqual(['DOCKERHUB_USERNAME', 'DOCKERHUB_TOKEN']);
+    expect(client.enabled).toBe(false);
+    expect(client.dispatches).toBe(0);
+
+    const recovered = await run(client);
+    expect(recovered.secretNames).toEqual([
+      'DOCKERHUB_USERNAME',
+      'DOCKERHUB_TOKEN',
+      'MONO_SSH_PRIVATE_KEY',
+      'MONO_SSH_KNOWN_HOSTS',
+    ]);
+    expect(client.secrets).toEqual(recovered.secretNames);
+    expect(new Set(client.secrets).size).toBe(client.secrets.length);
+    expect(client.validations).toBe(2);
+    expect(client.enabled).toBe(true);
+    expect(client.dispatches).toBe(1);
+  });
+
   it('rejects an unapproved target before writing credentials', async () => {
     const client = new MockClient();
     client.failPhase = 'target';
     await expect(run(client)).rejects.toThrow('phase=validate-target');
     expect(client.secrets).toHaveLength(0);
     expect(client.enabled).toBe(false);
+  });
+
+  it('reports the repository and all incomplete work after an early API denial', async () => {
+    const client = new MockClient();
+    client.failPhase = 'public-key';
+    const execution = run(client);
+    await expect(execution).rejects.toThrow(
+      /taskId=mono-task, phase=get-public-key, repository=https:\/\/github.com\/central-platform\/orders-mono.*Incomplete work: confirmation of all four Actions secret names, three SSH variables, CI activation and workflow dispatch.*retry this step.*HTTP 403/,
+    );
+    await expect(execution).rejects.not.toThrow('sensitive upstream body');
+    expect(client.secrets).toHaveLength(0);
+    expect(client.enabled).toBe(false);
+    expect(client.dispatches).toBe(0);
   });
 
   it('keeps CI disabled when the public image repository cannot be ensured', async () => {
@@ -233,7 +283,7 @@ describe('portal:github:provision-monolithic-delivery', () => {
     const client = new MockClient();
     client.failPhase = 'dispatch';
     await expect(run(client)).rejects.toThrow(
-      /phase=dispatch.*without republishing/,
+      /phase=dispatch.*Incomplete work: initial workflow dispatch; repository, secret names, variable names and CI activation were already confirmed.*without republishing/,
     );
     expect(client.enabled).toBe(true);
     expect(client.dispatches).toBe(1);

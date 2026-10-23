@@ -324,12 +324,30 @@ describe('guarded publish:github', () => {
       context({ repoUrl: 'github.com?owner=central-platform&repo=orders-api' }),
     );
     await expect(execution).rejects.toThrow(
-      /taskId=task-456, phase=inspect-existing.*retrying this task/,
+      /taskId=task-456, phase=inspect-existing.*Repository state: unknown; this target URL does not confirm that the repository exists.*Incomplete work: publish or same-task reuse confirmation, secret provisioning and catalog registration.*retrying this task/,
     );
     await expect(execution).rejects.not.toThrow(
       'upstream-secret-response-body',
     );
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('does not present a failed publish target URL as proof of creation', async () => {
+    const handler = jest
+      .fn()
+      .mockRejectedValue(new Error('private upstream response'));
+    const guarded = guardCentralGithubPublishAction(
+      { id: 'publish:github', handler } as TemplateAction,
+      { centralOwner: 'central-platform', credentialConfigured: true },
+    );
+    const execution = guarded.handler(
+      context({ repoUrl: 'github.com?owner=central-platform&repo=orders-api' }),
+    );
+
+    await expect(execution).rejects.toThrow(
+      /taskId=task-456, phase=publish, repository=https:\/\/github.com\/central-platform\/orders-api.*Repository state: unknown; this target URL does not confirm creation.*Incomplete work: publish confirmation, secret provisioning and catalog registration.*Inspect its task marker.*retry the same task/,
+    );
+    await expect(execution).rejects.not.toThrow('private upstream response');
   });
 
   it.each([

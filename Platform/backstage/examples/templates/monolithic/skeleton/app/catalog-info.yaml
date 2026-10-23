@@ -5,6 +5,7 @@ metadata:
   description: ${{ values.description | dump }}
   annotations:
     github.com/project-slug: ${{ values.githubOwner }}/${{ values.appName }}
+    portal.doan.dev/delivery: monolithic
   links:
     - title: Application repository
       url: https://github.com/${{ values.githubOwner }}/${{ values.appName }}

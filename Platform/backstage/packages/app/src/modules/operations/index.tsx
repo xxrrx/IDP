@@ -30,7 +30,13 @@ function EntityOperations() {
 }
 function EntityActions() {
   const { entity } = useEntity();
-  return <GithubActionsPanel appName={entity.metadata.name} />;
+  return (
+    <GithubActionsPanel
+      appName={entity.metadata.name}
+      owner={typeof entity.spec?.owner === 'string' ? entity.spec.owner : undefined}
+      isMonolithic={entity.metadata.annotations?.['portal.doan.dev/delivery'] === 'monolithic'}
+    />
+  );
 }
 function EntityGrafana() {
   const { entity } = useEntity();

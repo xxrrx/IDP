@@ -5,7 +5,7 @@ from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
-from src.server import create_handler
+from src.server import Telemetry, create_handler, create_metrics_handler
 
 
 class ServerTest(unittest.TestCase):
@@ -36,6 +36,33 @@ class ServerTest(unittest.TestCase):
             urlopen(self.base + "/missing?token=never-log-this")
         self.assertEqual(result.exception.code, 404)
         self.assertNotIn("never-log-this", json.dumps(self.logs))
+
+    def test_metrics_count_requests_but_not_health_probes(self):
+        telemetry = Telemetry("test-sha")
+        app = ThreadingHTTPServer(("127.0.0.1", 0), create_handler("test-sha", lambda *_args, **_fields: None, telemetry))
+        metrics = ThreadingHTTPServer(("127.0.0.1", 0), create_metrics_handler(telemetry))
+        threads = [threading.Thread(target=server.serve_forever, daemon=True) for server in (app, metrics)]
+        for thread in threads:
+            thread.start()
+        try:
+            base = f"http://127.0.0.1:{app.server_port}"
+            urlopen(base + "/health").close()
+            urlopen(base + "/").close()
+            with self.assertRaises(HTTPError):
+                urlopen(base + "/missing?token=never-log-this")
+            with urlopen(f"http://127.0.0.1:{metrics.server_port}/metrics") as response:
+                body = response.read().decode()
+            self.assertIn('service="app",environment="development",version="test-sha",status="200"} 1', body)
+            self.assertIn('status="404"} 1', body)
+            self.assertIn('status="500"} 0', body)
+            self.assertIn("http_request_duration_seconds_bucket{", body)
+            self.assertNotIn("never-log-this", body)
+        finally:
+            for server in (app, metrics):
+                server.shutdown()
+                server.server_close()
+            for thread in threads:
+                thread.join()
 
 
 if __name__ == "__main__":

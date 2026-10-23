@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { after, test } from 'node:test';
-import { createServer } from '../src/server.js';
+import { createServer, createServers } from '../src/server.js';
 
 const logs = [];
 const server = createServer({
@@ -40,7 +40,7 @@ test('health, version and unknown route expose only expected fields', async () =
 test('SIGTERM drains the HTTP server and exits cleanly', async () => {
   const child = spawn(process.execPath, ['src/server.js'], {
     cwd: new URL('..', import.meta.url),
-    env: { ...process.env, NODE_ENV: 'test', PORT: '0' },
+    env: { ...process.env, NODE_ENV: 'test', PORT: '0', METRICS_PORT: '0' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
@@ -64,4 +64,29 @@ test('SIGTERM drains the HTTP server and exits cleanly', async () => {
   assert.equal(code, 0);
   assert.equal(signal, null);
   assert.match(output, /"event":"stopped"/);
+});
+
+test('metrics count application requests, exclude probes and carry the source version', async () => {
+  const { app, metrics } = createServers({ version: 'test-sha', logger: () => {} });
+  app.listen(0, '127.0.0.1');
+  metrics.listen(0, '127.0.0.1');
+  await Promise.all([once(app, 'listening'), once(metrics, 'listening')]);
+  try {
+    const appBase = `http://127.0.0.1:${app.address().port}`;
+    const metricsBase = `http://127.0.0.1:${metrics.address().port}`;
+    await fetch(`${appBase}/health`);
+    await fetch(`${appBase}/`);
+    await fetch(`${appBase}/missing?token=never-log-this`);
+    const response = await fetch(`${metricsBase}/metrics`);
+    assert.equal(response.status, 200);
+    const body = await response.text();
+    assert.match(body, /http_requests_total\{[^\n]*service="app"[^\n]*version="test-sha"[^\n]*status="200"\} 1/);
+    assert.match(body, /http_requests_total\{[^\n]*status="404"\} 1/);
+    assert.match(body, /http_requests_total\{[^\n]*status="500"\} 0/);
+    assert.match(body, /http_request_duration_seconds_bucket\{/);
+    assert.doesNotMatch(body, /never-log-this/);
+  } finally {
+    app.close();
+    metrics.close();
+  }
 });

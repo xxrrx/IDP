@@ -127,7 +127,7 @@ export function createRetryingCatalogRegisterAction(
       const integration = options.integrations.byUrl(ctx.input.repoContentsUrl);
       if (!integration) {
         throw new InputError(
-          `Catalog registration failed (taskId=${ctx.task.id}, phase=resolve-location). Configure an SCM integration for the published repository and retry this step`,
+          `Catalog registration failed (taskId=${ctx.task.id}, phase=resolve-location, repository=${ctx.input.repoContentsUrl}). Repository state: already published. Incomplete work: catalog location and entity confirmation. Configure an SCM integration for the published repository and retry this step`,
         );
       }
       const catalogInfoUrl = integration.resolveUrl({
@@ -157,7 +157,9 @@ export function createRetryingCatalogRegisterAction(
         throw new Error(
           `Catalog registration failed (taskId=${
             ctx.task.id
-          }, phase=${phase}, location=${catalogInfoUrl}). Restore catalog access and retry this step against the same published catalog-info.yaml. Failure category: ${failureCategory(
+          }, phase=${phase}, repository=${
+            ctx.input.repoContentsUrl
+          }, location=${catalogInfoUrl}). Repository state: already published. Incomplete work: catalog location and entity confirmation. Restore catalog access and retry this step against the same published catalog-info.yaml. Failure category: ${failureCategory(
             lastError,
           )}`,
         );
@@ -171,7 +173,7 @@ export function createRetryingCatalogRegisterAction(
       if (existing) {
         if (existing.type !== 'url' || existing.target !== catalogInfoUrl) {
           throw new Error(
-            `Catalog registration failed (taskId=${ctx.task.id}, phase=inspect-location, location=${catalogInfoUrl}). The catalog location reference resolves to different content; resolve the collision manually`,
+            `Catalog registration failed (taskId=${ctx.task.id}, phase=inspect-location, repository=${ctx.input.repoContentsUrl}, location=${catalogInfoUrl}). Repository state: already published. Incomplete work: catalog location and entity confirmation. The catalog location reference resolves to different content; resolve the collision manually`,
           );
         }
         registrationState = 'already-registered';
@@ -211,7 +213,7 @@ export function createRetryingCatalogRegisterAction(
         dryRun.entities[0];
       if (!entity) {
         throw new Error(
-          `Catalog registration failed (taskId=${ctx.task.id}, phase=read-entity, location=${catalogInfoUrl}). The descriptor returned no entities; fix catalog-info.yaml and retry this step`,
+          `Catalog registration failed (taskId=${ctx.task.id}, phase=read-entity, repository=${ctx.input.repoContentsUrl}, location=${catalogInfoUrl}). Repository state: already published. Incomplete work: catalog entity confirmation. The descriptor returned no entities; fix catalog-info.yaml and retry this step`,
         );
       }
       const entityOwner = String(entity.spec?.owner ?? '').toLowerCase();
@@ -221,7 +223,7 @@ export function createRetryingCatalogRegisterAction(
         entityOwner !== catalogOwner
       ) {
         throw new Error(
-          `Catalog registration failed (taskId=${ctx.task.id}, phase=verify-entity, location=${catalogInfoUrl}). The descriptor Component identity or owner does not match this task; resolve the collision manually`,
+          `Catalog registration failed (taskId=${ctx.task.id}, phase=verify-entity, repository=${ctx.input.repoContentsUrl}, location=${catalogInfoUrl}). Repository state: already published. Incomplete work: catalog entity confirmation. The descriptor Component identity or owner does not match this task; resolve the collision manually`,
         );
       }
 

@@ -131,6 +131,23 @@ describe('monolithic blueprint', () => {
         const build = workflow.jobs.build.steps.find(
           (step: { id?: string }) => step.id === 'image',
         );
+        const existing = workflow.jobs.build.steps.find(
+          (step: { id?: string }) => step.id === 'existing',
+        );
+        const release = workflow.jobs.build.steps.find(
+          (step: { id?: string }) => step.id === 'release',
+        );
+        expect(workflow.jobs.build.outputs.digest).toBe(
+          '${{ steps.release.outputs.digest }}',
+        );
+        expect(existing.run).toContain('/tags/${GITHUB_SHA}');
+        expect(existing.run).toContain('exists=false');
+        expect(build.if).toBe(
+          "${{ steps.existing.outputs.exists == 'false' }}",
+        );
+        expect(release.env.EXISTING_DIGEST).toBe(
+          '${{ steps.existing.outputs.digest }}',
+        );
         expect(
           workflow.jobs.build.steps.some(
             (step: { uses?: string }) =>
@@ -145,6 +162,14 @@ describe('monolithic blueprint', () => {
         );
         expect(workflow.concurrency['cancel-in-progress']).toBe(false);
         expect(workflow.jobs.deploy.needs).toBe('build');
+        const staleGuard = workflow.jobs.deploy.steps.find(
+          (step: { name?: string }) =>
+            step.name === 'Refuse a stale main release',
+        );
+        expect(staleGuard.run).toContain(
+          'git ls-remote origin refs/heads/main',
+        );
+        expect(staleGuard.run).toContain('"$current_main" == "$GITHUB_SHA"');
         const deploy = workflow.jobs.deploy.steps.find(
           (step: { name?: string }) =>
             step.name === 'Deploy and verify version over pinned SSH',
@@ -156,19 +181,25 @@ describe('monolithic blueprint', () => {
           '${{ needs.build.outputs.digest }}',
         );
         expect(deploy.run).toContain('scripts/deploy-ssh.sh');
-        expect(await readdir(app)).not.toContain('services');
-        expect(await readdir(app)).not.toContain('gitops');
-        expect(await readdir(app)).toContain('Dockerfile');
-        if (runtime === 'nodejs') {
-          expect(await readdir(app)).toContain('package.json');
-          expect(await readdir(app)).not.toContain('tests');
-        } else if (runtime === 'python') {
-          expect(await readdir(app)).toContain('tests');
-          expect(await readdir(app)).not.toContain('package.json');
-        } else {
-          expect(await readdir(app)).toContain('test');
-          expect(await readdir(app)).not.toContain('package.json');
-        }
+        const rootFiles = await readdir(app);
+        expect(rootFiles).not.toContain('services');
+        expect(rootFiles).not.toContain('gitops');
+        expect(rootFiles).toContain('Dockerfile');
+        expect(rootFiles.includes('package.json')).toBe(runtime === 'nodejs');
+        expect(rootFiles.includes('tests')).toBe(runtime === 'python');
+        expect(rootFiles.includes('test')).toBe(runtime !== 'python');
+        const dockerfile = await readFile(path.join(app, 'Dockerfile'), 'utf8');
+        expect(dockerfile).toContain('APP_NAME=orders-mono');
+        expect(dockerfile).toContain('METRICS_PORT=9090');
+        expect(dockerfile).toContain('EXPOSE 8080 9090');
+        const metricsSource: Record<string, string> = {
+          java: 'src/Telemetry.java',
+          python: 'src/server.py',
+          nodejs: 'src/server.js',
+        };
+        expect(
+          await readFile(path.join(app, metricsSource[runtime]), 'utf8'),
+        ).toContain('http_requests_total');
       } finally {
         await rm(workspacePath, { recursive: true, force: true });
       }

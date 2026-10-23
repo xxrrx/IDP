@@ -162,12 +162,42 @@ export function createProvisionMonolithicDeliveryAction(
         new GithubActionsSecretsApiClient(options.githubToken ?? '');
       const encrypt = options.encrypt ?? encryptGithubSecret;
       const repositoryUrl = `https://github.com/${owner}/${repository}`;
+      const incompleteWork = (phase: string) => {
+        if (phase === 'validate-target') {
+          return 'repository validation, project link, public image repository, Actions secrets, SSH variables, CI activation and workflow dispatch';
+        }
+        if (phase === 'link-project') {
+          return 'project link, public image repository, Actions secrets, SSH variables, CI activation and workflow dispatch';
+        }
+        if (phase === 'ensure-public-image-repo') {
+          return 'public image repository, Actions secrets, SSH variables, CI activation and workflow dispatch';
+        }
+        if (
+          phase === 'get-public-key' ||
+          phase.startsWith('put-secret:') ||
+          phase === 'confirm-secrets'
+        ) {
+          return 'confirmation of all four Actions secret names, three SSH variables, CI activation and workflow dispatch';
+        }
+        if (
+          phase.startsWith('put-variable:') ||
+          phase === 'confirm-variables'
+        ) {
+          return 'confirmation of all three SSH variable names, CI activation and workflow dispatch';
+        }
+        if (phase === 'enable-image-ci') {
+          return 'CI activation and workflow dispatch';
+        }
+        return 'initial workflow dispatch; repository, secret names, variable names and CI activation were already confirmed';
+      };
       const fail = (phase: string, instruction: string, error: unknown) => {
         const status = (error as { status?: number } | undefined)?.status;
         return new Error(
           `Monolithic delivery provisioning failed (taskId=${
             ctx.task.id
-          }, phase=${phase}, repository=${repositoryUrl}). ${instruction}. Failure category: ${
+          }, phase=${phase}, repository=${repositoryUrl}). Incomplete work: ${incompleteWork(
+            phase,
+          )}. ${instruction}. Failure category: ${
             status ? `HTTP ${status}` : 'backend-or-network'
           }`,
         );

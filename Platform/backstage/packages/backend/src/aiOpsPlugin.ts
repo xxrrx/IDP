@@ -13,6 +13,7 @@ import {
 import { portalRegistryRef } from './portalRegistry';
 import { KubernetesWorkloadReader } from './kubernetesWorkloads';
 import { GithubActionsReader } from './githubActionsReader';
+import { MonolithicStatusReader } from './monolithicStatus';
 
 export default createBackendPlugin({
   pluginId: 'ai-ops',
@@ -85,6 +86,13 @@ export default createBackendPlugin({
             .getOptionalConfigArray('integrations.github')?.[0]
             ?.getOptionalString('token') ?? '',
         );
+        const monolithicStatus = new MonolithicStatusReader({
+          host: process.env.MONO_SSH_HOST,
+          user: process.env.MONO_SSH_USER,
+          port: process.env.MONO_SSH_PORT,
+          privateKeyBase64: process.env.MONO_SSH_PRIVATE_KEY_B64,
+          knownHostsBase64: process.env.MONO_SSH_KNOWN_HOSTS_B64,
+        });
         const router = Router();
         router.use(express.json({ limit: '4kb' }));
         router.use(async (req, res, next) => {
@@ -132,6 +140,11 @@ export default createBackendPlugin({
             req.query.page === undefined ? 1 : Number(req.query.page);
           res.setHeader('Cache-Control', 'no-store');
           res.json(await actions.runs(project, page));
+        });
+        router.get('/projects/:app/monolithic/status', async (req, res) => {
+          await registry.authorizedProject(res.locals.identity, req.params.app);
+          res.setHeader('Cache-Control', 'no-store');
+          res.json(await monolithicStatus.read(req.params.app));
         });
         router.get(
           '/projects/:app/actions/runs/:runId/jobs',

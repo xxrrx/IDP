@@ -9,7 +9,7 @@ export type AnalysisInput = {
 };
 export type Evidence = {
   id: string;
-  source: 'prometheus' | 'loki';
+  source: 'prometheus' | 'loki' | 'kubernetes';
   query: string;
   freshnessQuery?: string;
   timestamp: string;
@@ -79,7 +79,11 @@ export function validateAnalysisInput(
   };
 }
 
-export function redactTelemetry(value: string, secrets: string[] = [], maxChars = 2000) {
+export function redactTelemetry(
+  value: string,
+  secrets: string[] = [],
+  maxChars = 2000,
+) {
   // Redact the complete sample first. Slicing here could expose a secret
   // prefix when the remainder falls beyond the display limit.
   let safe = value;
@@ -178,6 +182,28 @@ export class TelemetryAdapters {
           project.namespace,
         )},container=${JSON.stringify(input.service)}}[${seconds}s]))`,
         unit: 'restarts',
+      },
+      {
+        id: 'cpu-usage',
+        freshnessQuery: `max(timestamp(container_cpu_usage_seconds_total{namespace=${JSON.stringify(
+          project.namespace,
+        )},container=${JSON.stringify(input.service)},image!=""}))`,
+        query: `sum(rate(container_cpu_usage_seconds_total{namespace=${JSON.stringify(
+          project.namespace,
+        )},container=${JSON.stringify(
+          input.service,
+        )},image!=""}[${seconds}s]))`,
+        unit: 'cores',
+      },
+      {
+        id: 'memory-working-set',
+        freshnessQuery: `max(timestamp(container_memory_working_set_bytes{namespace=${JSON.stringify(
+          project.namespace,
+        )},container=${JSON.stringify(input.service)},image!=""}))`,
+        query: `sum(container_memory_working_set_bytes{namespace=${JSON.stringify(
+          project.namespace,
+        )},container=${JSON.stringify(input.service)},image!=""})`,
+        unit: 'bytes',
       },
     ];
     const request = this.options.request ?? fetch;
@@ -320,8 +346,12 @@ export class LocalOperationsModel {
       durationMs: 0,
       cost: { currency: 'USD', apiCharge: 0 },
     };
+    if (!evidence.some(item => item.id === 'deployment'))
+      report.missingData.push('Deployment evidence source is not configured');
+    if (!evidence.some(item => item.id === 'workload-events'))
+      report.missingData.push('Workload event source is not configured');
     report.missingData.push(
-      'CPU/memory limits, deployment history and workload events are not collected by this adapter yet',
+      'CPU/memory usage does not include configured requests or limits; resource pressure requires separate evidence',
     );
     if (!evidence.some(item => item.state === 'available')) return report;
     if (this.active)
@@ -335,6 +365,10 @@ export class LocalOperationsModel {
         'errors',
         'latency-p95',
         'restarts',
+        'cpu-usage',
+        'memory-working-set',
+        'deployment',
+        'workload-events',
         'errors-log',
       ]);
       const logSummary = {

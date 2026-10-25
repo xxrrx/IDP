@@ -208,7 +208,13 @@ export default createBackendPlugin({
             return;
           }
           recent.set(ref, now);
-          const evidence = await telemetry.collect(project, input);
+          const [telemetryEvidence, workloadEvidence] = await Promise.all([
+            telemetry.collect(project, input),
+            workloads
+              ? workloads.evidence(project, input)
+              : Promise.resolve([]),
+          ]);
+          const evidence = [...telemetryEvidence, ...workloadEvidence];
           const report = await model.analyze(project, input, evidence);
           const id = await registry.saveReport(
             res.locals.identity,

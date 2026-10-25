@@ -40,7 +40,7 @@ metadata:
   name: backstage-demo-observer
 rules:
   - apiGroups: [""]
-    resources: [pods, services]
+    resources: [pods, services, events]
     verbs: [get, list, watch]
   - apiGroups: [""]
     resources: [pods/log]
@@ -76,6 +76,8 @@ EOF
     grep -qx no || { echo "Observer unexpectedly reads Secrets in $namespace" >&2; exit 3; }
   k auth can-i get pods/log --as="system:serviceaccount:$observer_ns:$observer_sa" -n "$namespace" |
     grep -qx yes || { echo "Observer cannot read pod logs in $namespace" >&2; exit 3; }
+  k auth can-i list events --as="system:serviceaccount:$observer_ns:$observer_sa" -n "$namespace" |
+    grep -qx yes || { echo "Observer cannot list Events in $namespace" >&2; exit 3; }
 done
 k auth can-i list pods --as="system:serviceaccount:$observer_ns:$observer_sa" -n argocd |
   grep -qx no || { echo 'Observer unexpectedly reads outside app namespaces' >&2; exit 3; }

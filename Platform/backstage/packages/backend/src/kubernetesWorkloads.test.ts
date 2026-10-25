@@ -154,4 +154,86 @@ describe('KubernetesWorkloadReader', () => {
       '/namespaces/demo-orders/pods/orders-api-abc/log?',
     );
   });
+
+  it('returns bounded deployment and service workload event evidence', async () => {
+    const eventItems = Array.from({ length: 52 }, (_, index) => ({
+      involvedObject: { kind: 'Pod', name: 'orders-api-abc' },
+      type: index === 51 ? 'Warning' : 'Normal',
+      reason: index === 51 ? 'BackOff' : 'Pulled',
+      message:
+        index === 51 ? 'token=synthetic-secret' : `image pulled ${index}`,
+      lastTimestamp: `2026-10-23T08:10:${String(index % 60).padStart(2, '0')}Z`,
+    }));
+    eventItems.push({
+      involvedObject: { kind: 'Pod', name: 'orders-worker-def' },
+      type: 'Warning',
+      reason: 'Failed',
+      message: 'must not cross service boundary',
+      lastTimestamp: '2026-10-23T08:10:59Z',
+    });
+    const evidenceRequest = jest.fn(async (path: string) => {
+      if (path.includes('/pods?')) return pods;
+      if (path.includes('/deployments?')) return deployments;
+      if (path.includes('/events?'))
+        return JSON.stringify({ items: eventItems });
+      throw new Error('Unexpected Kubernetes path');
+    });
+    const evidenceReader = new KubernetesWorkloadReader({
+      url: 'https://k3s:6443',
+      tokenFile: '/unused',
+      caFile: '/unused',
+      secrets: ['synthetic-secret'],
+      request: evidenceRequest,
+    });
+
+    const result = await evidenceReader.evidence(project, {
+      service: 'api',
+      environment: 'development',
+      start: '2026-10-23T08:00:00.000Z',
+      end: '2026-10-23T09:00:00.000Z',
+    });
+
+    expect(result[0]).toMatchObject({
+      id: 'deployment',
+      source: 'kubernetes',
+      state: 'available',
+      value: 4,
+      timestamp: '2026-10-23T08:00:07Z',
+    });
+    expect(result[0].samples?.[0]).toContain('abc123');
+    expect(result[1]).toMatchObject({
+      id: 'workload-events',
+      source: 'kubernetes',
+      state: 'available',
+      value: 52,
+      truncated: true,
+    });
+    expect(result[1].samples).toHaveLength(50);
+    expect(result[1].samples?.join('\n')).not.toContain('cross service');
+    expect(result[1].samples?.join('\n')).not.toContain('synthetic-secret');
+    expect(result[1].samples?.join('\n')).toContain('[REDACTED]');
+    expect(evidenceRequest).toHaveBeenCalledTimes(3);
+  });
+
+  it('marks Kubernetes evidence unavailable without exposing source errors', async () => {
+    const failing = new KubernetesWorkloadReader({
+      url: 'https://k3s:6443',
+      tokenFile: '/unused',
+      caFile: '/unused',
+      request: async () => {
+        throw new Error('Bearer secret must not escape');
+      },
+    });
+    const result = await failing.evidence(project, {
+      service: 'api',
+      environment: 'development',
+      start: '2026-10-23T08:00:00.000Z',
+      end: '2026-10-23T09:00:00.000Z',
+    });
+    expect(result.map(item => item.state)).toEqual([
+      'unavailable',
+      'unavailable',
+    ]);
+    expect(JSON.stringify(result)).not.toContain('secret');
+  });
 });

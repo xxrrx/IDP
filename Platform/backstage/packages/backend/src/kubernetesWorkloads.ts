@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { request as httpsRequest } from 'node:https';
 import { InputError, NotAllowedError } from '@backstage/errors';
 import type { PortalProject } from './portalRegistry';
-import { redactTelemetry } from './aiOps';
+import { redactTelemetry, type AnalysisInput, type Evidence } from './aiOps';
 
 type Pod = {
   metadata?: {
@@ -42,6 +42,17 @@ type Deployment = {
     observedGeneration?: number;
     conditions?: { lastUpdateTime?: string }[];
   };
+};
+type KubernetesEvent = {
+  metadata?: { creationTimestamp?: string };
+  involvedObject?: { kind?: string; name?: string };
+  reason?: string;
+  type?: string;
+  message?: string;
+  eventTime?: string;
+  lastTimestamp?: string;
+  firstTimestamp?: string;
+  count?: number;
 };
 
 const dnsName = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -205,6 +216,127 @@ export class KubernetesWorkloadReader {
           })),
         })),
     };
+  }
+
+  async evidence(
+    project: PortalProject,
+    input: AnalysisInput,
+  ): Promise<Evidence[]> {
+    const unavailable = (): Evidence[] => [
+      {
+        id: 'deployment',
+        source: 'kubernetes',
+        query: 'namespaced Deployment selected by registry app/service labels',
+        timestamp: input.end,
+        state: 'unavailable',
+      },
+      {
+        id: 'workload-events',
+        source: 'kubernetes',
+        query: 'namespaced Events filtered to the selected Deployment and Pods',
+        timestamp: input.end,
+        state: 'unavailable',
+      },
+    ];
+    try {
+      this.validate(project, input.service);
+      const overview = await this.overview(project, input.service);
+      const eventBody = await this.get(
+        `/api/v1/namespaces/${project.namespace}/events?limit=200`,
+        1_048_576,
+      );
+      const parsed = JSON.parse(eventBody) as {
+        items?: KubernetesEvent[];
+        metadata?: { continue?: string };
+      };
+      if (!Array.isArray(parsed.items))
+        throw new Error('Invalid Kubernetes event list');
+
+      const deployment = overview.deployments[0];
+      const deploymentTimestamp =
+        deployment?.updatedAt || deployment?.createdAt;
+      const deploymentEvidence: Evidence = {
+        id: 'deployment',
+        source: 'kubernetes',
+        query: 'namespaced Deployment selected by registry app/service labels',
+        timestamp: deploymentTimestamp || overview.observedAt,
+        state: deployment ? 'available' : 'missing',
+        value: deployment?.observedGeneration,
+        unit: 'observed-generation',
+        samples: deployment
+          ? [
+              redactTelemetry(
+                JSON.stringify({
+                  name: deployment.name,
+                  image: deployment.image,
+                  generation: deployment.generation,
+                  observedGeneration: deployment.observedGeneration,
+                  desired: deployment.desired,
+                  ready: deployment.ready,
+                  available: deployment.available,
+                  createdAt: deployment.createdAt,
+                  updatedAt: deployment.updatedAt,
+                  observedAt: overview.observedAt,
+                }),
+                this.options.secrets,
+              ),
+            ]
+          : [],
+        truncated: overview.deployments.length > 1,
+      };
+      const names = new Set([
+        ...(deployment ? [deployment.name] : []),
+        ...overview.pods.map(pod => pod.name),
+      ]);
+      const start = Date.parse(input.start);
+      const end = Date.parse(input.end);
+      const events = parsed.items
+        .map(event => ({
+          event,
+          timestamp:
+            event.eventTime ??
+            event.lastTimestamp ??
+            event.firstTimestamp ??
+            event.metadata?.creationTimestamp ??
+            '',
+        }))
+        .filter(
+          ({ event, timestamp }) =>
+            names.has(event.involvedObject?.name ?? '') &&
+            Number.isFinite(Date.parse(timestamp)) &&
+            Date.parse(timestamp) >= start &&
+            Date.parse(timestamp) <= end,
+        )
+        .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+      const selected = events.slice(0, 50);
+      const eventEvidence: Evidence = {
+        id: 'workload-events',
+        source: 'kubernetes',
+        query: 'namespaced Events filtered to the selected Deployment and Pods',
+        timestamp: selected[0]?.timestamp ?? input.end,
+        state: selected.length ? 'available' : 'missing',
+        value: events.reduce((sum, item) => sum + (item.event.count ?? 1), 0),
+        unit: 'events',
+        samples: selected.map(({ event, timestamp }) =>
+          redactTelemetry(
+            JSON.stringify({
+              timestamp,
+              type: event.type ?? '',
+              reason: event.reason ?? '',
+              kind: event.involvedObject?.kind ?? '',
+              name: event.involvedObject?.name ?? '',
+              count: event.count ?? 1,
+              message: event.message ?? '',
+            }),
+            this.options.secrets,
+          ),
+        ),
+        truncated: events.length > 50 || Boolean(parsed.metadata?.continue),
+      };
+      return [deploymentEvidence, eventEvidence];
+    } catch {
+      return unavailable();
+    }
   }
 
   async logs(project: PortalProject, service: string, podNameInput: string) {

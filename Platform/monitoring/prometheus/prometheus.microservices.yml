@@ -1,0 +1,71 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["prometheus:9090"]
+
+  - job_name: keycloak
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["keycloak:9000"]
+
+  - job_name: vault
+    metrics_path: /v1/sys/metrics
+    params:
+      format: [prometheus]
+    static_configs:
+      - targets: ["vault:8200"]
+
+  - job_name: node-exporter
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  - job_name: microservice-kube-state-metrics
+    static_configs:
+      - targets: ["k3s:30091"]
+    metric_relabel_configs:
+      - source_labels: [namespace]
+        regex: demo-.+
+        action: keep
+
+  # The generated file contains only annotated metrics Services in validated
+  # demo namespaces. Prometheus reaches them through the Kubernetes API proxy,
+  # using a ServiceAccount authorized for those exact Service names only.
+  - job_name: microservice-app-metrics
+    scheme: https
+    authorization:
+      credentials_file: /run/secrets/k3s-metrics-reader-token
+    tls_config:
+      ca_file: /run/secrets/k3s-server-ca.crt
+    file_sd_configs:
+      - files: [/etc/prometheus/file_sd/microservice-metrics.json]
+        refresh_interval: 30s
+    relabel_configs:
+      - source_labels: [namespace]
+        regex: demo-[a-z][a-z0-9-]*
+        action: keep
+      - source_labels: [portal_scope]
+        regex: validated-demo-service
+        action: keep
+      - source_labels: [__metrics_path__]
+        regex: /api/v1/namespaces/demo-[a-z][a-z0-9-]*/services/http:[a-z][a-z0-9-]*:metrics/proxy/metrics
+        action: keep
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: http_requests_total|http_request_duration_seconds_(bucket|count|sum)
+        action: keep

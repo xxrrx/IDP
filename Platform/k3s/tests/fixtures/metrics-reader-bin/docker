@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+
+printf '%s\n' "$*" >> "$METRICS_MOCK_LOG"
+[ "$1 $2 $3 $4" = "compose exec -T k3s" ] || exit 90
+shift 4
+[ "$1" = kubectl ] && shift
+
+case "$*" in
+  "apply -f -")
+    sed 's/^/BASE: /' >> "$METRICS_MOCK_APPLY"
+    ;;
+  "get rolebindings -A -l portal.internal/metrics-reader=true -o json")
+    printf '%s\n' '{"items":[{"metadata":{"namespace":"demo-stale","name":"microservice-metrics-reader"}}]}'
+    ;;
+  "-n demo-stale delete rolebinding microservice-metrics-reader"|\
+  "-n demo-stale delete role microservice-metrics-reader --ignore-not-found")
+    ;;
+  "get namespaces -l app.kubernetes.io/part-of -o json")
+    printf '%s\n' '{"items":[{"metadata":{"name":"demo-orders","labels":{"app.kubernetes.io/part-of":"orders"}}},{"metadata":{"name":"demo-mismatch","labels":{"app.kubernetes.io/part-of":"someone-else"}}},{"metadata":{"name":"argocd","labels":{"app.kubernetes.io/part-of":"argocd"}}}]}'
+    ;;
+  "-n demo-orders get services -o json")
+    printf '%s\n' '{"items":[{"metadata":{"name":"orders-api","labels":{"app.kubernetes.io/part-of":"orders"},"annotations":{"prometheus.io/scrape":"true","prometheus.io/path":"/metrics","prometheus.io/port":"9090"}},"spec":{"ports":[{"name":"metrics","port":9090}]}},{"metadata":{"name":"orders-wrong-port","labels":{"app.kubernetes.io/part-of":"orders"},"annotations":{"prometheus.io/scrape":"true","prometheus.io/path":"/metrics","prometheus.io/port":"8080"}},"spec":{"ports":[{"name":"metrics","port":8080}]}},{"metadata":{"name":"foreign-api","labels":{"app.kubernetes.io/part-of":"orders"},"annotations":{"prometheus.io/scrape":"true","prometheus.io/path":"/metrics","prometheus.io/port":"9090"}},"spec":{"ports":[{"name":"metrics","port":9090}]}}]}'
+    ;;
+  "-n demo-orders apply -f -")
+    sed 's/^/APP: /' >> "$METRICS_MOCK_APPLY"
+    ;;
+  "auth can-i get services/http:orders-api:metrics --subresource=proxy --as=system:serviceaccount:platform-monitoring:microservice-metrics-reader -n demo-orders")
+    printf 'yes\n'
+    ;;
+  "auth can-i get services --subresource=proxy --as=system:serviceaccount:platform-monitoring:microservice-metrics-reader -n argocd"|\
+  "auth can-i get secrets --as=system:serviceaccount:platform-monitoring:microservice-metrics-reader -n platform-monitoring")
+    printf 'no\n'
+    ;;
+  "-n platform-monitoring get secret microservice-metrics-reader-token -o jsonpath={.data.token}")
+    printf 'Zml4dHVyZS10b2tlbg=='
+    ;;
+  "sh -c cat /var/lib/rancher/k3s/server/tls/server-ca.crt")
+    printf '%s\n' 'fixture-ca'
+    ;;
+  *)
+    printf 'unexpected docker fixture call: %s\n' "$*" >&2
+    exit 91
+    ;;
+esac

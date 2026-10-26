@@ -5,10 +5,12 @@ cd "$(dirname "$0")/../../.."
 network=idp-metrics-fixture-net
 app_container=idp-metrics-fixture-app
 prometheus_container=idp-metrics-fixture-prometheus
+ollama_proxy=idp-metrics-fixture-ollama-proxy
 image=idp-metrics-template-fixture:local
+run_ollama=${AI_OPS_RUN_OLLAMA:-0}
 
 cleanup() {
-  docker rm -f "$prometheus_container" "$app_container" >/dev/null 2>&1 || true
+  docker rm -f "$ollama_proxy" "$prometheus_container" "$app_container" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
   docker image rm "$image" >/dev/null 2>&1 || true
 }
@@ -26,6 +28,14 @@ docker run -d --name "$prometheus_container" --network "$network" \
   -p 127.0.0.1:19090:9090 \
   -v "$PWD/monitoring/prometheus/tests/prometheus.template-fixture.yml:/etc/prometheus/prometheus.yml:ro" \
   prom/prometheus:v3.5.0 >/dev/null
+if [ "$run_ollama" = 1 ]; then
+  docker create --name "$ollama_proxy" --network "$network" \
+    -p 127.0.0.1:11435:11435 \
+    -v "$PWD/monitoring/prometheus/tests/nginx.ollama-fixture.conf:/etc/nginx/nginx.conf:ro" \
+    nginx:alpine >/dev/null
+  docker network connect doan-idp_platform "$ollama_proxy"
+  docker start "$ollama_proxy" >/dev/null
+fi
 
 attempt=0
 until curl -fsS http://127.0.0.1:18080/health >/dev/null 2>&1 &&
@@ -59,3 +69,27 @@ awk -v value="$requests" 'BEGIN { exit !(value + 0 > 0) }'
 awk -v value="$errors" 'BEGIN { exit !(value + 0 == 0) }'
 awk -v value="$latency" 'BEGIN { exit !(value + 0 > 0) }'
 [ "$missing" -eq 0 ]
+
+AI_OPS_PROMETHEUS_TEST_URL=http://127.0.0.1:19090 CI=true \
+  yarn --cwd backstage test aiOps.prometheus.integration.test.ts \
+  --watch=false --runInBand
+AI_OPS_PROMETHEUS_TEST_URL=http://127.0.0.1:19090 \
+AI_OPS_PIPELINE_CASE=healthy CI=true \
+  yarn --cwd backstage test aiOps.pipeline.integration.test.ts \
+  --watch=false --runInBand
+AI_OPS_PROMETHEUS_TEST_URL=http://127.0.0.1:19090 \
+AI_OPS_PIPELINE_CASE=missing CI=true \
+  yarn --cwd backstage test aiOps.pipeline.integration.test.ts \
+  --watch=false --runInBand
+if [ "$run_ollama" = 1 ]; then
+  AI_OPS_PROMETHEUS_TEST_URL=http://127.0.0.1:19090 \
+  AI_OPS_OLLAMA_TEST_URL=http://localhost:11435 \
+  AI_OPS_PIPELINE_CASE=healthy CI=true \
+    yarn --cwd backstage test aiOps.ollama.integration.test.ts \
+    --watch=false --runInBand
+  AI_OPS_PROMETHEUS_TEST_URL=http://127.0.0.1:19090 \
+  AI_OPS_OLLAMA_TEST_URL=http://localhost:11435 \
+  AI_OPS_PIPELINE_CASE=missing CI=true \
+    yarn --cwd backstage test aiOps.ollama.integration.test.ts \
+    --watch=false --runInBand
+fi

@@ -5,12 +5,14 @@ cd "$(dirname "$0")/../../.."
 network=idp-incidents-fixture-net
 app_container=idp-incidents-fixture-app
 prometheus_container=idp-incidents-fixture-prometheus
+ollama_proxy=idp-incidents-fixture-ollama-proxy
 prometheus_url=http://127.0.0.1:19091
 labels='app="incident-fixture",service="api",environment="development"'
 window=6s
+run_ollama=${AI_OPS_RUN_OLLAMA:-0}
 
 cleanup() {
-  docker rm -f "$prometheus_container" "$app_container" >/dev/null 2>&1 || true
+  docker rm -f "$ollama_proxy" "$prometheus_container" "$app_container" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -43,6 +45,14 @@ docker run -d --name "$prometheus_container" --network "$network" \
   -p 127.0.0.1:19091:9090 \
   -v "$PWD/monitoring/prometheus/tests/prometheus.template-fixture.yml:/etc/prometheus/prometheus.yml:ro" \
   prom/prometheus:v3.5.0 >/dev/null
+if [ "$run_ollama" = 1 ]; then
+  docker create --name "$ollama_proxy" --network "$network" \
+    -p 127.0.0.1:11435:11435 \
+    -v "$PWD/monitoring/prometheus/tests/nginx.ollama-fixture.conf:/etc/nginx/nginx.conf:ro" \
+    nginx:alpine >/dev/null
+  docker network connect doan-idp_platform "$ollama_proxy"
+  docker start "$ollama_proxy" >/dev/null
+fi
 
 attempt=0
 until app_request /health >/dev/null 2>&1 &&
@@ -68,6 +78,16 @@ sleep 2
 snapshot error
 error_errors=$phase_errors
 awk -v value="$error_errors" 'BEGIN { exit !(value + 0 > 0) }'
+AI_OPS_PROMETHEUS_TEST_URL="$prometheus_url" AI_OPS_PIPELINE_CASE=error CI=true \
+  yarn --cwd backstage test aiOps.pipeline.integration.test.ts \
+  --watch=false --runInBand
+if [ "$run_ollama" = 1 ]; then
+  AI_OPS_PROMETHEUS_TEST_URL="$prometheus_url" \
+  AI_OPS_OLLAMA_TEST_URL=http://localhost:11435 \
+  AI_OPS_PIPELINE_CASE=error CI=true \
+    yarn --cwd backstage test aiOps.ollama.integration.test.ts \
+    --watch=false --runInBand
+fi
 
 # Let the error leave the accelerated window, then inject one bounded slow call.
 sleep 7
@@ -78,6 +98,16 @@ latency_errors=$phase_errors
 latency_p95=$phase_latency
 awk -v value="$latency_errors" 'BEGIN { exit !(value + 0 == 0) }'
 awk -v value="$latency_p95" 'BEGIN { exit !(value + 0 >= 0.5) }'
+AI_OPS_PROMETHEUS_TEST_URL="$prometheus_url" AI_OPS_PIPELINE_CASE=latency CI=true \
+  yarn --cwd backstage test aiOps.pipeline.integration.test.ts \
+  --watch=false --runInBand
+if [ "$run_ollama" = 1 ]; then
+  AI_OPS_PROMETHEUS_TEST_URL="$prometheus_url" \
+  AI_OPS_OLLAMA_TEST_URL=http://localhost:11435 \
+  AI_OPS_PIPELINE_CASE=latency CI=true \
+    yarn --cwd backstage test aiOps.ollama.integration.test.ts \
+    --watch=false --runInBand
+fi
 
 # Recovery is evaluated only after both incidents leave the query window.
 sleep 7
@@ -91,6 +121,9 @@ recovery_latency=$phase_latency
 awk -v value="$recovery_errors" 'BEGIN { exit !(value + 0 == 0) }'
 awk -v current="$recovery_latency" -v incident="$latency_p95" \
   'BEGIN { exit !(current + 0 < incident + 0) }'
+AI_OPS_PROMETHEUS_TEST_URL="$prometheus_url" AI_OPS_PIPELINE_CASE=recovery CI=true \
+  yarn --cwd backstage test aiOps.pipeline.integration.test.ts \
+  --watch=false --runInBand
 
 missing=$(curl -fsS -G --data-urlencode 'query=sum(increase(http_requests_total{app="incident-fixture",service="missing",environment="development"}[6s]))' "$prometheus_url/api/v1/query" | jq -r '.data.result | length')
 [ "$missing" -eq 0 ]

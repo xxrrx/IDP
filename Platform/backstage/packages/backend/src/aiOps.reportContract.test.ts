@@ -48,9 +48,11 @@ function evidence(): Evidence[] {
 describe('LocalOperationsModel report contract', () => {
   it('excludes free text, query and project identity from model input', async () => {
     let userPrompt = '';
+    let responseFormat: any;
     const request = jest.fn(async (_url: URL | RequestInfo, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body));
       userPrompt = body.messages[1].content;
+      responseFormat = body.format;
       return new Response(
         JSON.stringify({
           message: {
@@ -79,8 +81,44 @@ describe('LocalOperationsModel report contract', () => {
     expect(userPrompt).not.toContain('sensitive-promql-query');
     expect(userPrompt).not.toContain('secret-project-name');
     expect(userPrompt).toContain('excludedInstructionLike');
+    const hypothesis = responseFormat.properties.hypotheses.items.properties;
+    expect(hypothesis.cause.maxLength).toBe(240);
+    expect(hypothesis.uncertainty.maxLength).toBe(320);
+    expect(hypothesis.recommendedChecks.items.maxLength).toBe(240);
     expect(report.hypotheses[0].evidenceIds).toEqual(['errors']);
     expect(report.observations.find(item => item.id === 'errors-log')?.samples).toHaveLength(1);
+  });
+
+  it('reports output-token truncation separately from missing content', async () => {
+    const truncated = jest.fn(async () =>
+      new Response(
+        JSON.stringify({
+          done_reason: 'length',
+          eval_count: 350,
+          message: { content: '{"hypotheses":[' },
+        }),
+      ),
+    );
+    await expect(
+      new LocalOperationsModel({
+        url: 'http://localhost:11434',
+        model: 'fixture-contract-model',
+        request: truncated as typeof fetch,
+      }).analyze(project, input, evidence()),
+    ).rejects.toThrow(
+      'AI Ops model report was truncated after 350 output tokens',
+    );
+
+    const missing = jest.fn(async () =>
+      new Response(JSON.stringify({ done_reason: 'stop', message: {} })),
+    );
+    await expect(
+      new LocalOperationsModel({
+        url: 'http://localhost:11434',
+        model: 'fixture-contract-model',
+        request: missing as typeof fetch,
+      }).analyze(project, input, evidence()),
+    ).rejects.toThrow('AI Ops model returned no report content');
   });
 
   it('rejects a model hypothesis that cites unavailable evidence', async () => {

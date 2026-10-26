@@ -466,16 +466,24 @@ export class LocalOperationsModel {
                       'recommendedChecks',
                     ],
                     properties: {
-                      cause: { type: 'string' },
+                      cause: { type: 'string', minLength: 1, maxLength: 240 },
                       evidenceIds: {
                         type: 'array',
                         items: { type: 'string', enum: availableIds },
                         minItems: 1,
                       },
-                      uncertainty: { type: 'string' },
+                      uncertainty: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 320,
+                      },
                       recommendedChecks: {
                         type: 'array',
-                        items: { type: 'string' },
+                        items: {
+                          type: 'string',
+                          minLength: 1,
+                          maxLength: 240,
+                        },
                         maxItems: 3,
                       },
                     },
@@ -507,11 +515,14 @@ export class LocalOperationsModel {
         },
       );
       const body = await readBoundedJson(response, 32_768);
-      if (
-        body.done_reason === 'length' ||
-        typeof body.message?.content !== 'string'
-      )
-        throw new Error('Incomplete model report');
+      if (body.done_reason === 'length') {
+        const count = Number.isSafeInteger(body.eval_count)
+          ? ` after ${body.eval_count} output tokens`
+          : '';
+        throw new Error(`AI Ops model report was truncated${count}`);
+      }
+      if (typeof body.message?.content !== 'string')
+        throw new Error('AI Ops model returned no report content');
       const parsed = JSON.parse(body.message.content);
       const ids = new Set(
         sanitized
@@ -528,10 +539,10 @@ export class LocalOperationsModel {
         if (
           typeof h.cause !== 'string' ||
           !h.cause ||
-          h.cause.length > 1000 ||
+          h.cause.length > 240 ||
           typeof h.uncertainty !== 'string' ||
           !h.uncertainty ||
-          h.uncertainty.length > 1000 ||
+          h.uncertainty.length > 320 ||
           !Array.isArray(h.evidenceIds) ||
           !h.evidenceIds.length ||
           h.evidenceIds.some((id: unknown) => !ids.has(String(id))) ||
@@ -539,7 +550,7 @@ export class LocalOperationsModel {
           h.recommendedChecks.length > 3 ||
           h.recommendedChecks.some(
             (check: unknown) =>
-              typeof check !== 'string' || check.length > 1000,
+              typeof check !== 'string' || !check || check.length > 240,
           )
         )
           throw new Error('Unsupported model evidence or invalid report');

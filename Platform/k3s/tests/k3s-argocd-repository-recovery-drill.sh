@@ -12,7 +12,7 @@ argocd_version=v3.5.4
 k3s_ip=172.30.78.2
 repo_ip=172.30.78.3
 repo_url=http://172.30.78.3:3000/recovery.git
-workload_image=node@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914
+base_image=node@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914
 
 for container in "$k3s_container" "$repo_container"; do
   if docker container inspect "$container" >/dev/null 2>&1; then
@@ -41,6 +41,42 @@ cleanup() {
 }
 trap cleanup EXIT
 
+image_context=$workdir/image
+mkdir -p "$image_context"
+cat > "$image_context/Dockerfile" <<EOF
+FROM $base_image
+ARG FIXTURE_VERSION
+ENV FIXTURE_VERSION=\$FIXTURE_VERSION
+COPY server.js /fixture/server.js
+CMD ["node", "/fixture/server.js"]
+EOF
+cat > "$image_context/server.js" <<'EOF'
+const http = require('http');
+http.createServer((request, response) => {
+  if (request.url === '/health') return response.end('healthy');
+  if (request.url === '/version') return response.end(process.env.FIXTURE_VERSION);
+  response.statusCode = 404; response.end('not-found');
+}).listen(3000, '0.0.0.0');
+EOF
+for version in v1 v2; do
+  docker buildx build --platform linux/amd64 \
+    --build-arg "FIXTURE_VERSION=$version" \
+    -t "docker.io/idp-fixture/recovery-http:$version" \
+    --output "type=oci,dest=$workdir/image-$version.tar" \
+    --metadata-file "$workdir/image-$version.json" "$image_context" >/dev/null
+done
+image_v1_digest=$(jq -r '."containerimage.digest"' "$workdir/image-v1.json")
+image_v2_digest=$(jq -r '."containerimage.digest"' "$workdir/image-v2.json")
+for digest in "$image_v1_digest" "$image_v2_digest"; do
+  printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$' || {
+    echo 'OCI build did not return an immutable digest' >&2
+    exit 1
+  }
+done
+[ "$image_v1_digest" != "$image_v2_digest" ] || { echo 'v1 and v2 OCI digests must differ' >&2; exit 1; }
+image_v1_ref="docker.io/idp-fixture/recovery-http@$image_v1_digest"
+image_v2_ref="docker.io/idp-fixture/recovery-http@$image_v2_digest"
+
 repo_user=fixture-reader
 repo_password=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
 repo_root=$workdir/repository
@@ -51,7 +87,7 @@ git -C "$seed" init -q --initial-branch=main
 git -C "$seed" config user.name recovery-fixture
 git -C "$seed" config user.email recovery-fixture@invalid.example
 write_workload() {
-  output=$1 namespace_name=$2 workload_name=$3 version=$4
+  output=$1 namespace_name=$2 workload_name=$3 image_ref=$4
   cat > "$output" <<EOF
 apiVersion: apps/v1
 kind: Deployment
@@ -70,20 +106,8 @@ spec:
     spec:
       containers:
       - name: http
-        image: $workload_image
+        image: $image_ref
         imagePullPolicy: IfNotPresent
-        command: [node, -e]
-        args:
-        - |
-          const http = require('http');
-          http.createServer((request, response) => {
-            if (request.url === '/health') return response.end('healthy');
-            if (request.url === '/version') return response.end(process.env.VERSION);
-            response.statusCode = 404; response.end('not-found');
-          }).listen(3000, '0.0.0.0');
-        env:
-        - name: VERSION
-          value: $version
         readinessProbe:
           httpGet:
             path: /health
@@ -105,9 +129,9 @@ spec:
     targetPort: 3000
 EOF
 }
-write_workload "$seed/apps/recovery-proof/service-a.yaml" argocd-recovery-proof service-a v1
-write_workload "$seed/apps/recovery-proof/service-b.yaml" argocd-recovery-proof service-b sibling-stable
-write_workload "$seed/apps/isolation-proof/workload.yaml" argocd-isolation-proof other-app other-app-stable
+write_workload "$seed/apps/recovery-proof/service-a.yaml" argocd-recovery-proof service-a "$image_v1_ref"
+write_workload "$seed/apps/recovery-proof/service-b.yaml" argocd-recovery-proof service-b "$image_v1_ref"
+write_workload "$seed/apps/isolation-proof/workload.yaml" argocd-isolation-proof other-app "$image_v1_ref"
 git -C "$seed" add apps
 git -C "$seed" commit -q -m 'seed recovery fixture'
 git -C "$seed" remote add origin "$repo_root/recovery.git"
@@ -164,6 +188,22 @@ until docker exec "$k3s_container" kubectl get node argocd-recovery-fixture \
   [ "$attempt" -lt 120 ] || { echo 'fixture K3s did not become Ready' >&2; exit 1; }
   sleep 1
 done
+
+for version in v1 v2; do
+  docker cp "$workdir/image-$version.tar" "$k3s_container:/tmp/image-$version.tar"
+  docker exec "$k3s_container" ctr --address /run/k3s/containerd/containerd.sock \
+    --namespace k8s.io images import "/tmp/image-$version.tar" >/dev/null
+  docker exec "$k3s_container" rm "/tmp/image-$version.tar"
+done
+docker exec "$k3s_container" ctr --address /run/k3s/containerd/containerd.sock \
+  --namespace k8s.io images tag docker.io/idp-fixture/recovery-http:v1 "$image_v1_ref" >/dev/null
+docker exec "$k3s_container" ctr --address /run/k3s/containerd/containerd.sock \
+  --namespace k8s.io images tag docker.io/idp-fixture/recovery-http:v2 "$image_v2_ref" >/dev/null
+docker exec "$k3s_container" ctr --address /run/k3s/containerd/containerd.sock \
+  --namespace k8s.io content get "$image_v1_digest" >/dev/null
+docker exec "$k3s_container" ctr --address /run/k3s/containerd/containerd.sock \
+  --namespace k8s.io content get "$image_v2_digest" >/dev/null
+echo 'fixture phase: OCI digests imported'
 
 docker exec "$k3s_container" kubectl create namespace argocd >/dev/null
 docker exec "$k3s_container" kubectl apply --server-side --force-conflicts -n argocd \
@@ -307,8 +347,9 @@ http_value() {
 }
 [ "$(http_value argocd-recovery-proof service-a service-a /health)" = healthy ]
 [ "$(http_value argocd-recovery-proof service-a service-a /version)" = v1 ]
-[ "$(http_value argocd-recovery-proof service-b service-b /version)" = sibling-stable ]
-[ "$(http_value argocd-isolation-proof other-app other-app /version)" = other-app-stable ]
+[ "$(http_value argocd-recovery-proof service-b service-b /version)" = v1 ]
+[ "$(http_value argocd-isolation-proof other-app other-app /version)" = v1 ]
+echo 'fixture phase: baseline HTTP workloads healthy'
 
 secret_backup=$workdir/repository-secret.json
 docker exec "$k3s_container" kubectl -n argocd get secret recovery-fixture-repository -o json > "$secret_backup"
@@ -326,6 +367,7 @@ docker exec -i "$k3s_container" kubectl apply -f - < "$secret_backup" >/dev/null
 after_data_checksum=$(docker exec "$k3s_container" kubectl -n argocd get secret recovery-fixture-repository \
   -o jsonpath='{.data.type}|{.data.url}|{.data.username}|{.data.password}' | sha256sum | awk '{print $1}')
 [ "$after_data_checksum" = "$before_data_checksum" ]
+echo 'fixture phase: repository Secret restored'
 
 docker exec "$k3s_container" kubectl -n argocd annotate application recovery-proof \
   argocd.argoproj.io/refresh=hard --overwrite >/dev/null
@@ -351,16 +393,19 @@ service_a_generation_before=$(docker exec "$k3s_container" kubectl -n argocd-rec
   -o jsonpath='{.metadata.generation}')
 service_a_pod_before=$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get pod -l app=service-a \
   -o jsonpath='{.items[0].metadata.uid}')
+service_a_image_id_before=$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get pod -l app=service-a \
+  -o jsonpath='{.items[0].status.containerStatuses[0].imageID}')
+printf '%s' "$service_a_image_id_before" | grep -Fq "$image_v1_digest"
 sibling_before=$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get deployment service-b \
-  -o jsonpath='{.metadata.uid}|{.metadata.generation}|{.spec.template.spec.containers[0].image}|{.spec.template.spec.containers[0].env[0].value}|{.status.availableReplicas}')
+  -o jsonpath='{.metadata.uid}|{.metadata.generation}|{.spec.template.spec.containers[0].image}|{.status.availableReplicas}')
 sibling_pod_before=$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get pod -l app=service-b \
   -o jsonpath='{.items[0].metadata.uid}')
 other_app_before=$(docker exec "$k3s_container" kubectl -n argocd-isolation-proof get deployment other-app \
-  -o jsonpath='{.metadata.uid}|{.metadata.generation}|{.spec.template.spec.containers[0].image}|{.spec.template.spec.containers[0].env[0].value}|{.status.availableReplicas}')
+  -o jsonpath='{.metadata.uid}|{.metadata.generation}|{.spec.template.spec.containers[0].image}|{.status.availableReplicas}')
 other_app_pod_before=$(docker exec "$k3s_container" kubectl -n argocd-isolation-proof get pod -l app=other-app \
   -o jsonpath='{.items[0].metadata.uid}')
 
-sed -i 's/value: v1/value: v2/' "$seed/apps/recovery-proof/service-a.yaml"
+sed -i "s|image: $image_v1_ref|image: $image_v2_ref|" "$seed/apps/recovery-proof/service-a.yaml"
 git -C "$seed" add apps/recovery-proof/service-a.yaml
 git -C "$seed" commit -q -m 'update only recovery service-a to v2'
 forward_revision=$(git -C "$seed" rev-parse HEAD)
@@ -369,7 +414,7 @@ docker exec "$k3s_container" kubectl -n argocd annotate application recovery-pro
   argocd.argoproj.io/refresh=hard --overwrite >/dev/null
 attempt=0
 until [ "$(docker exec "$k3s_container" kubectl -n argocd get application recovery-proof -o jsonpath='{.status.sync.revision}' 2>/dev/null || true)" = "$forward_revision" ] &&
-  [ "$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get deployment service-a -o jsonpath='{.spec.template.spec.containers[0].env[0].value}' 2>/dev/null || true)" = v2 ] &&
+  [ "$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get deployment service-a -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)" = "$image_v2_ref" ] &&
   [ "$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get deployment service-a -o jsonpath='{.status.availableReplicas}' 2>/dev/null || true)" = 1 ]; do
   attempt=$((attempt + 1))
   [ "$attempt" -lt 180 ] || { echo 'forward Git revision did not auto-sync' >&2; exit 1; }
@@ -391,14 +436,18 @@ service_a_generation_forward=$(docker exec "$k3s_container" kubectl -n argocd-re
 service_a_pod_forward=$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get pod -l app=service-a \
   -o jsonpath='{.items[0].metadata.uid}')
 [ "$service_a_pod_forward" != "$service_a_pod_before" ]
+service_a_image_id_forward=$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get pod -l app=service-a \
+  -o jsonpath='{.items[0].status.containerStatuses[0].imageID}')
+printf '%s' "$service_a_image_id_forward" | grep -Fq "$image_v2_digest"
 [ "$(http_value argocd-recovery-proof service-a service-a /health)" = healthy ]
 [ "$(http_value argocd-recovery-proof service-a service-a /version)" = v2 ]
-[ "$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get deployment service-b -o jsonpath='{.metadata.uid}|{.metadata.generation}|{.spec.template.spec.containers[0].image}|{.spec.template.spec.containers[0].env[0].value}|{.status.availableReplicas}')" = "$sibling_before" ]
+[ "$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get deployment service-b -o jsonpath='{.metadata.uid}|{.metadata.generation}|{.spec.template.spec.containers[0].image}|{.status.availableReplicas}')" = "$sibling_before" ]
 [ "$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get pod -l app=service-b -o jsonpath='{.items[0].metadata.uid}')" = "$sibling_pod_before" ]
 [ "$(http_value argocd-recovery-proof service-b service-b /health)" = healthy ]
-[ "$(docker exec "$k3s_container" kubectl -n argocd-isolation-proof get deployment other-app -o jsonpath='{.metadata.uid}|{.metadata.generation}|{.spec.template.spec.containers[0].image}|{.spec.template.spec.containers[0].env[0].value}|{.status.availableReplicas}')" = "$other_app_before" ]
+[ "$(docker exec "$k3s_container" kubectl -n argocd-isolation-proof get deployment other-app -o jsonpath='{.metadata.uid}|{.metadata.generation}|{.spec.template.spec.containers[0].image}|{.status.availableReplicas}')" = "$other_app_before" ]
 [ "$(docker exec "$k3s_container" kubectl -n argocd-isolation-proof get pod -l app=other-app -o jsonpath='{.items[0].metadata.uid}')" = "$other_app_pod_before" ]
 [ "$(http_value argocd-isolation-proof other-app other-app /health)" = healthy ]
+echo 'fixture phase: forward image digest healthy and isolated'
 
 git -C "$seed" revert --no-edit "$forward_revision" >/dev/null
 rollback_revision=$(git -C "$seed" rev-parse HEAD)
@@ -407,7 +456,7 @@ docker exec "$k3s_container" kubectl -n argocd annotate application recovery-pro
   argocd.argoproj.io/refresh=hard --overwrite >/dev/null
 attempt=0
 until [ "$(docker exec "$k3s_container" kubectl -n argocd get application recovery-proof -o jsonpath='{.status.sync.revision}' 2>/dev/null || true)" = "$rollback_revision" ] &&
-  [ "$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get deployment service-a -o jsonpath='{.spec.template.spec.containers[0].env[0].value}' 2>/dev/null || true)" = v1 ] &&
+  [ "$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get deployment service-a -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)" = "$image_v1_ref" ] &&
   [ "$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get deployment service-a -o jsonpath='{.status.availableReplicas}' 2>/dev/null || true)" = 1 ]; do
   attempt=$((attempt + 1))
   [ "$attempt" -lt 180 ] || { echo 'Git revert revision did not auto-sync' >&2; exit 1; }
@@ -427,15 +476,19 @@ done
 service_a_pod_rollback=$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get pod -l app=service-a \
   -o jsonpath='{.items[0].metadata.uid}')
 [ "$service_a_pod_rollback" != "$service_a_pod_forward" ]
+service_a_image_id_rollback=$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get pod -l app=service-a \
+  -o jsonpath='{.items[0].status.containerStatuses[0].imageID}')
+printf '%s' "$service_a_image_id_rollback" | grep -Fq "$image_v1_digest"
 [ "$(http_value argocd-recovery-proof service-a service-a /health)" = healthy ]
 [ "$(http_value argocd-recovery-proof service-a service-a /version)" = v1 ]
-[ "$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get deployment service-b -o jsonpath='{.metadata.uid}|{.metadata.generation}|{.spec.template.spec.containers[0].image}|{.spec.template.spec.containers[0].env[0].value}|{.status.availableReplicas}')" = "$sibling_before" ]
+[ "$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get deployment service-b -o jsonpath='{.metadata.uid}|{.metadata.generation}|{.spec.template.spec.containers[0].image}|{.status.availableReplicas}')" = "$sibling_before" ]
 [ "$(docker exec "$k3s_container" kubectl -n argocd-recovery-proof get pod -l app=service-b -o jsonpath='{.items[0].metadata.uid}')" = "$sibling_pod_before" ]
-[ "$(http_value argocd-recovery-proof service-b service-b /version)" = sibling-stable ]
-[ "$(docker exec "$k3s_container" kubectl -n argocd-isolation-proof get deployment other-app -o jsonpath='{.metadata.uid}|{.metadata.generation}|{.spec.template.spec.containers[0].image}|{.spec.template.spec.containers[0].env[0].value}|{.status.availableReplicas}')" = "$other_app_before" ]
+[ "$(http_value argocd-recovery-proof service-b service-b /version)" = v1 ]
+[ "$(docker exec "$k3s_container" kubectl -n argocd-isolation-proof get deployment other-app -o jsonpath='{.metadata.uid}|{.metadata.generation}|{.spec.template.spec.containers[0].image}|{.status.availableReplicas}')" = "$other_app_before" ]
 [ "$(docker exec "$k3s_container" kubectl -n argocd-isolation-proof get pod -l app=other-app -o jsonpath='{.items[0].metadata.uid}')" = "$other_app_pod_before" ]
-[ "$(http_value argocd-isolation-proof other-app other-app /version)" = other-app-stable ]
+[ "$(http_value argocd-isolation-proof other-app other-app /version)" = v1 ]
 
-printf 'Argo recovery and HTTP workload rollback: PASS backup_sha=%s data_sha=%s baseline=%s forward=%s rollback=%s version=v1 health=healthy target_pods=%s,%s,%s sibling=unchanged other_app=unchanged project_scope=restricted\n' \
-  "$before_checksum" "$before_data_checksum" "$baseline_revision" "$forward_revision" "$rollback_revision" \
+printf 'Argo recovery and image-digest rollback: PASS backup_sha=%s data_sha=%s image_v1=%s image_v2=%s baseline=%s forward=%s rollback=%s version=v1 health=healthy target_pods=%s,%s,%s sibling=unchanged other_app=unchanged project_scope=restricted\n' \
+  "$before_checksum" "$before_data_checksum" "$image_v1_digest" "$image_v2_digest" \
+  "$baseline_revision" "$forward_revision" "$rollback_revision" \
   "$service_a_pod_before" "$service_a_pod_forward" "$service_a_pod_rollback"

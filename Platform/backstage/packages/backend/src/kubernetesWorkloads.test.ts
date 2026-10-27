@@ -155,6 +155,41 @@ describe('KubernetesWorkloadReader', () => {
     );
   });
 
+  it('reports a terminated container reason between CrashLoopBackOff waits', async () => {
+    const terminatedPods = JSON.stringify({
+      items: [
+        {
+          metadata: {
+            name: 'orders-api-crashing',
+            labels: { 'app.kubernetes.io/name': 'orders-api' },
+          },
+          spec: { containers: [{ name: 'api' }] },
+          status: {
+            phase: 'Running',
+            reason: '',
+            containerStatuses: [
+              {
+                name: 'api',
+                ready: false,
+                restartCount: 2,
+                state: { terminated: { reason: 'Error' } },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const terminatedReader = new KubernetesWorkloadReader({
+      url: 'https://k3s:6443',
+      tokenFile: '/unused',
+      caFile: '/unused',
+      request: async path =>
+        path.includes('/pods?') ? terminatedPods : deployments,
+    });
+    const result = await terminatedReader.overview(project, 'api');
+    expect(result.pods[0]).toMatchObject({ reason: 'Error' });
+  });
+
   it('returns bounded deployment and service workload event evidence', async () => {
     const eventItems = Array.from({ length: 52 }, (_, index) => ({
       involvedObject: { kind: 'Pod', name: 'orders-api-abc' },

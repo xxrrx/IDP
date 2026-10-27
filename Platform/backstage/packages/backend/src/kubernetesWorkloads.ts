@@ -21,7 +21,10 @@ type Pod = {
       restartCount?: number;
       image?: string;
       imageID?: string;
-      state?: { waiting?: { reason?: string } };
+      state?: {
+        waiting?: { reason?: string };
+        terminated?: { reason?: string };
+      };
     }[];
   };
 };
@@ -202,8 +205,9 @@ export class KubernetesWorkloadReader {
           name: item.metadata?.name ?? '',
           phase: item.status?.phase ?? 'Unknown',
           reason:
-            item.status?.reason ??
-            item.status?.containerStatuses?.[0]?.state?.waiting?.reason ??
+            item.status?.reason ||
+            item.status?.containerStatuses?.[0]?.state?.waiting?.reason ||
+            item.status?.containerStatuses?.[0]?.state?.terminated?.reason ||
             '',
           createdAt: item.metadata?.creationTimestamp ?? '',
           startedAt: item.status?.startTime ?? '',

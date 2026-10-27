@@ -4,4 +4,6 @@ services:
       - ./monitoring/prometheus/prometheus.microservices.yml:/etc/prometheus/prometheus.yml:ro
       - ./.secrets/microservice-metrics-reader-token:/run/secrets/k3s-metrics-reader-token:ro
       - ./.secrets/microservice-k3s-server-ca.crt:/run/secrets/k3s-server-ca.crt:ro
-      - ./.secrets/microservice-metrics-targets.json:/etc/prometheus/file_sd/microservice-metrics.json:ro
+      # file_sd is a directory bind: atomic target replacement must expose the
+      # new inode to a running Prometheus process.
+      - ./.secrets/microservice-metrics-targets:/etc/prometheus/file_sd:ro

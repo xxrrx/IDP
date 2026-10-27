@@ -4,6 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 k() { docker compose exec -T k3s kubectl "$@"; }
 secrets_dir=${METRICS_SECRETS_DIR:-.secrets}
+targets_dir=${METRICS_TARGETS_DIR:-$secrets_dir/microservice-metrics-targets}
 
 k apply -f - < k3s/microservice-metrics-reader.yaml
 
@@ -20,7 +21,11 @@ k get rolebindings -A -l portal.internal/metrics-reader=true -o json |
 umask 077
 mkdir -p "$secrets_dir"
 chmod 700 "$secrets_dir"
-targets=$(mktemp "$secrets_dir/.microservice-metrics-targets.XXXXXX")
+mkdir -p "$targets_dir"
+# file_sd targets contain no credential and must be traversable by the
+# unprivileged Prometheus user through the read-only directory bind mount.
+chmod 755 "$targets_dir"
+targets=$(mktemp "$targets_dir/.microservice-metrics-targets.XXXXXX")
 token=$(mktemp "$secrets_dir/.microservice-metrics-token.XXXXXX")
 ca=$(mktemp "$secrets_dir/.microservice-metrics-ca.XXXXXX")
 trap 'rm -f "$targets" "$token" "$ca"' EXIT
@@ -106,7 +111,7 @@ done
 docker compose exec -T k3s sh -c 'cat /var/lib/rancher/k3s/server/tls/server-ca.crt' > "$ca"
 openssl x509 -in "$ca" -noout >/dev/null
 chmod 0444 "$targets" "$token" "$ca"
-mv "$targets" "$secrets_dir/microservice-metrics-targets.json"
+mv "$targets" "$targets_dir/microservice-metrics-targets.json"
 mv "$token" "$secrets_dir/microservice-metrics-reader-token"
 mv "$ca" "$secrets_dir/microservice-k3s-server-ca.crt"
 echo 'Prometheus targets generated for annotated Services in labelled demo namespaces.'

@@ -27,6 +27,14 @@ printf %s "$DOCKERHUB_ACCOUNT" | grep -Eq '^[a-z0-9][a-z0-9_-]*$' || {
 KUBECTL=${KUBECTL:-kubectl}
 KUBECONFIG_PATH=${KUBECONFIG_PATH:-/etc/rancher/k3s/k3s.yaml}
 KUBE_SERVER=${KUBE_SERVER:-https://k3s:6443}
+PROVISION_MICROSERVICE_METRICS=${PROVISION_MICROSERVICE_METRICS:-false}
+case "$PROVISION_MICROSERVICE_METRICS" in
+  true|false|'') ;;
+  *)
+    echo 'PROVISION_MICROSERVICE_METRICS must be true or false' >&2
+    exit 2
+    ;;
+esac
 NAMESPACE="demo-$APP_NAME"
 PROJECT="$APP_NAME"
 REPO_SECRET=shared-platform-gitops
@@ -260,3 +268,18 @@ EOF
 k -n argocd wait application/$APP_NAME --for=jsonpath='{.status.sync.status}'=Synced --timeout=5m
 k -n argocd wait application/$APP_NAME --for=jsonpath='{.status.health.status}'=Healthy --timeout=5m
 k -n "$NAMESPACE" wait deployment --all --for=condition=Available --timeout=5m
+
+# Monitoring provisioning remains an operator privilege. Backstage receives no
+# kubeconfig or cluster-wide discovery permission. The global provisioner
+# validates every namespace/Service and rebuilds exact services/proxy grants,
+# including revoking stale managed grants. Monitoring is optional delivery
+# metadata and must not turn an otherwise healthy app bootstrap into a failure.
+case "$PROVISION_MICROSERVICE_METRICS" in
+  true)
+    script_dir=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+    if ! sh "$script_dir/provision-microservice-metrics-reader.sh"; then
+      echo 'warning: app is healthy, but optional metrics target provisioning failed; rerun the operator provisioner' >&2
+    fi
+    ;;
+  false|'') ;;
+esac

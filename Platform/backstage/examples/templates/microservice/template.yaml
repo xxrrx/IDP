@@ -122,6 +122,10 @@ spec:
         description: ${{ parameters.description }}
         defaultBranch: main
         repoVisibility: private
+        # Owner-approved single-account workflow; keep PR protection enabled.
+        requiredApprovingReviewCount: 0
+        protectDefaultBranch: true
+        protectEnforceAdmins: true
     - id: reserve-gitops-path
       name: Reserve application path in shared GitOps repository
       action: portal:microservice:reserve-gitops-path

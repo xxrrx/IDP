@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import YAML from 'yaml';
 import { AuthorizeResult } from '@backstage/plugin-permission-common';
 import { PolicyQueryUser } from '@backstage/plugin-permission-node';
 import {
@@ -32,11 +35,36 @@ describe('PortalPermissionPolicy', () => {
     expect(JSON.stringify(decision)).toContain('fetch:template');
     expect(JSON.stringify(decision)).not.toContain('fs:delete');
   });
+  it('allows every action used by the portal templates', async () => {
+    const decision = JSON.stringify(
+      await policy.handle(
+        { permission: actionExecutePermission },
+        user('user:default/backstage-admin'),
+      ),
+    );
+    const templates = [
+      '../../../examples/templates/monolithic/template.yaml',
+      '../../../examples/templates/microservice/template.yaml',
+    ];
+    for (const template of templates) {
+      const descriptor = YAML.parse(
+        readFileSync(path.resolve(__dirname, template), 'utf8'),
+      );
+      for (const step of descriptor.spec.steps as Array<{ action: string }>) {
+        expect(decision).toContain(`"${step.action}"`);
+      }
+    }
+  });
   it('allows Kubernetes reads only for a bound identity and denies its proxy', async () => {
     const registry = {
       identity: async (ref: string) =>
         ref === 'user:default/k05-user-a'
-          ? { entityRef: ref, issuer: 'issuer', subject: 'subject', isAdmin: false }
+          ? {
+              entityRef: ref,
+              issuer: 'issuer',
+              subject: 'subject',
+              isAdmin: false,
+            }
           : undefined,
     } as PortalRegistry;
     const boundPolicy = new PortalPermissionPolicy(registry);
@@ -54,7 +82,12 @@ describe('PortalPermissionPolicy', () => {
     }
     await expect(
       boundPolicy.handle(
-        { permission: { name: 'kubernetes.proxy', attributes: { action: 'read' } } as any },
+        {
+          permission: {
+            name: 'kubernetes.proxy',
+            attributes: { action: 'read' },
+          } as any,
+        },
         user('user:default/k05-user-a'),
       ),
     ).resolves.toEqual({ result: AuthorizeResult.DENY });

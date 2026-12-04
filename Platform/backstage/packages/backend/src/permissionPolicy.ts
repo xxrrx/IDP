@@ -146,6 +146,7 @@ export class PortalPermissionPolicy implements PermissionPolicy {
           }),
           ...[
             'portal:monolithic:render-app',
+            'portal:monolithic:allocate-host',
             'portal:microservice:render-app',
             'portal:microservice:render-gitops',
             'fetch:template',

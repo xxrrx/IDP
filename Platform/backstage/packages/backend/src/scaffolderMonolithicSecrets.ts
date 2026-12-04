@@ -149,9 +149,16 @@ export function createProvisionMonolithicDeliveryAction(
       );
       const expectedHost = port === '22' ? host : `[${host}]:${port}`;
       if (
-        !sshKnownHosts
-          .split(/\r?\n/)
-          .some(line => line.startsWith(`${expectedHost} ssh-`))
+        !sshKnownHosts.split(/\r?\n/).some(line => {
+          const [hosts, keyType, key] = line.trim().split(/\s+/);
+          return (
+            hosts?.split(',').includes(expectedHost) &&
+            /^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521))$/.test(
+              keyType ?? '',
+            ) &&
+            Boolean(key)
+          );
+        })
       ) {
         throw new InputError(
           'Backend Monolithic SSH known-hosts entry does not match the target',

@@ -289,6 +289,34 @@ describe('portal:github:provision-monolithic-delivery', () => {
     expect(client.dispatches).toBe(1);
   });
 
+  it('bounds indexing retries and allows same-task recovery after exhaustion', async () => {
+    const client = new MockClient();
+    const dispatch = jest.spyOn(client, 'dispatchBootstrap');
+    const unavailable = Object.assign(new Error('sensitive upstream body'), {
+      status: 422,
+    });
+    dispatch.mockRejectedValue(unavailable);
+    const sleep = jest.fn(async () => undefined);
+    const firstAttempt = run(client, { sleep });
+    await expect(firstAttempt).rejects.toThrow(
+      /phase=dispatch.*without republishing.*HTTP 422/,
+    );
+    await expect(firstAttempt).rejects.not.toThrow('sensitive upstream body');
+    expect(dispatch).toHaveBeenCalledTimes(4);
+    expect(sleep.mock.calls).toEqual([[500], [1000], [2000]]);
+    expect(client.enabled).toBe(true);
+
+    dispatch.mockResolvedValue(undefined);
+    await expect(run(client, { sleep })).resolves.toHaveProperty(
+      'imageCiEnabled',
+      true,
+    );
+    expect(dispatch).toHaveBeenCalledTimes(5);
+    expect(client.validations).toBe(2);
+    expect(client.secrets).toHaveLength(4);
+    expect(client.variables).toHaveLength(3);
+  });
+
   it('requires matching trusted host data before any API call', async () => {
     const client = new MockClient();
     await expect(
@@ -296,4 +324,50 @@ describe('portal:github:provision-monolithic-delivery', () => {
     ).rejects.toThrow('known-hosts entry does not match');
     expect(client.validations).toBe(0);
   });
+
+  it.each([
+    {
+      port: '22',
+      entry:
+        '# trusted host keys\nother.example.test ssh-ed25519 AAAAother\n  deploy.example.test\tssh-ed25519\tAAAAtarget\n',
+    },
+    {
+      port: '2222',
+      entry:
+        '# trusted host keys\r\nother.example.test ssh-rsa AAAAother\r\n[deploy.example.test]:2222,deploy-alias ecdsa-sha2-nistp256 AAAAtarget\r\n',
+    },
+  ])(
+    'accepts a matching trusted record in a multiline file (port $port)',
+    async ({ port, entry }) => {
+      const client = new MockClient();
+      await expect(
+        run(client, {
+          sshPort: port,
+          sshKnownHostsBase64: Buffer.from(entry).toString('base64'),
+        }),
+      ).resolves.toHaveProperty('imageCiEnabled', true);
+      expect(client.validations).toBe(1);
+    },
+  );
+
+  it.each([
+    'deploy.example.test.attacker.test ssh-ed25519 AAAAtest',
+    '[deploy.example.test]:2222 ssh-ed25519 AAAAtest',
+    '# deploy.example.test ssh-ed25519 AAAAtest',
+    'deploy.example.test ssh-ed25519',
+    'deploy.example.test invalid-key-type AAAAtest',
+  ])(
+    'rejects an unusable or different trusted host record before API access',
+    async entry => {
+      const client = new MockClient();
+      await expect(
+        run(client, {
+          sshKnownHostsBase64: Buffer.from(entry).toString('base64'),
+        }),
+      ).rejects.toThrow('known-hosts entry does not match');
+      expect(client.validations).toBe(0);
+      expect(client.secrets).toHaveLength(0);
+      expect(client.dispatches).toBe(0);
+    },
+  );
 });

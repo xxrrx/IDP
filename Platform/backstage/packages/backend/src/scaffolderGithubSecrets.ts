@@ -93,7 +93,13 @@ export class GithubActionsSecretsApiClient
       error.status = response.status;
       throw error;
     }
-    return response.status === 204 ? undefined : response.json();
+    // Variable creation returns 201 without a JSON body; updates return 204.
+    if (response.status === 204 || response.status === 201) return undefined;
+    try {
+      return await response.json();
+    } catch {
+      throw new Error('GitHub Actions secret response is invalid');
+    }
   }
 
   async getPublicKey(owner: string, repository: string) {
@@ -157,12 +163,31 @@ export class GithubActionsSecretsApiClient
   }
 
   async listSecretNames(owner: string, repository: string) {
-    const result = await this.call(
-      `/repos/${owner}/${repository}/actions/secrets?per_page=100`,
-    );
-    return (result.secrets ?? []).map(
-      (secret: { name: string }) => secret.name,
-    );
+    return this.listNames(owner, repository, 'secrets');
+  }
+
+  private async listNames(
+    owner: string,
+    repository: string,
+    resource: 'secrets' | 'variables',
+  ): Promise<string[]> {
+    const names: string[] = [];
+    // Bound reads even if upstream metadata changes during pagination.
+    for (let page = 1; page <= 10; page += 1) {
+      const result = await this.call(
+        `/repos/${owner}/${repository}/actions/${resource}?per_page=100&page=${page}`,
+      );
+      const items = result?.[resource];
+      if (
+        !Array.isArray(items) ||
+        items.some(item => typeof item?.name !== 'string' || !item.name)
+      ) {
+        throw new Error('GitHub Actions metadata response is invalid');
+      }
+      names.push(...items.map(item => item.name));
+      if (items.length < 100) return names;
+    }
+    throw new Error('GitHub Actions metadata pagination limit exceeded');
   }
 
   async upsertVariable(
@@ -171,30 +196,30 @@ export class GithubActionsSecretsApiClient
     name: string,
     value: string,
   ) {
-    const variables = await this.call(
-      `/repos/${owner}/${repository}/actions/variables?per_page=100`,
-    );
-    const exists = (variables.variables ?? []).some(
-      (variable: { name: string }) => variable.name === name,
-    );
-    await this.call(
-      exists
-        ? `/repos/${owner}/${repository}/actions/variables/${name}`
-        : `/repos/${owner}/${repository}/actions/variables`,
-      {
-        method: exists ? 'PATCH' : 'POST',
-        body: JSON.stringify({ name, value }),
-      },
-    );
+    const path = `/repos/${owner}/${repository}/actions/variables`;
+    const body = JSON.stringify({ name, value });
+    const update = () =>
+      this.call(`${path}/${name}`, { method: 'PATCH', body });
+    try {
+      await update();
+      return;
+    } catch (error) {
+      if ((error as { status?: number }).status !== 404) throw error;
+    }
+    try {
+      await this.call(path, { method: 'POST', body });
+    } catch (error) {
+      // Another retry may create the same name after PATCH returned 404.
+      // One final PATCH converges the value without an unbounded retry loop.
+      if (![409, 422].includes((error as { status?: number }).status ?? 0)) {
+        throw error;
+      }
+      await update();
+    }
   }
 
   async listVariableNames(owner: string, repository: string) {
-    const result = await this.call(
-      `/repos/${owner}/${repository}/actions/variables?per_page=100`,
-    );
-    return (result.variables ?? []).map(
-      (variable: { name: string }) => variable.name,
-    );
+    return this.listNames(owner, repository, 'variables');
   }
 
   async validateMonolithicTarget(
@@ -230,21 +255,7 @@ export class GithubActionsSecretsApiClient
   }
 
   async enableImageCi(owner: string, repository: string) {
-    const variables = await this.call(
-      `/repos/${owner}/${repository}/actions/variables?per_page=100`,
-    );
-    const exists = (variables.variables ?? []).some(
-      (variable: { name: string }) => variable.name === IMAGE_CI_VARIABLE,
-    );
-    await this.call(
-      exists
-        ? `/repos/${owner}/${repository}/actions/variables/${IMAGE_CI_VARIABLE}`
-        : `/repos/${owner}/${repository}/actions/variables`,
-      {
-        method: exists ? 'PATCH' : 'POST',
-        body: JSON.stringify({ name: IMAGE_CI_VARIABLE, value: 'true' }),
-      },
-    );
+    await this.upsertVariable(owner, repository, IMAGE_CI_VARIABLE, 'true');
   }
 
   async dispatchBootstrap(

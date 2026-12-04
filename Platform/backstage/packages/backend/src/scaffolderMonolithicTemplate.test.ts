@@ -230,6 +230,37 @@ describe('monolithic blueprint', () => {
     expect(render).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { owner: 'group:platform' },
+    { owner: 'group:default/platform\n' },
+    { system: 'system:commerce' },
+    { system: 'system:default/commerce\n' },
+    { system: 'system:default/commerce\n---\nkind: User' },
+    { system: 'system:default/commerce # injected comment' },
+  ])(
+    'rejects invalid entity refs before rendering any files',
+    async invalid => {
+      const render = jest.fn();
+      const action = createRenderMonolithicAppAction({
+        githubOwner: 'central-platform',
+        render,
+      });
+      await expect(
+        action.handler({
+          input: {
+            appName: 'orders-mono',
+            description: 'Orders application',
+            owner: 'group:default/platform',
+            system: 'system:default/commerce',
+            runtime: 'nodejs',
+            ...invalid,
+          },
+        } as never),
+      ).rejects.toThrow('fully qualified catalog entity refs');
+      expect(render).not.toHaveBeenCalled();
+    },
+  );
+
   it('cleans a failed runtime render so the same workspace can retry', async () => {
     const workspacePath = await mkdtemp(path.join(os.tmpdir(), 'mono-retry-'));
     let failRuntime = true;

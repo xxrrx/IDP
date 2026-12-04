@@ -4,3 +4,10 @@ node_modules/
 .backups/
 __pycache__/
 .env.bak.*
+
+# kubectl cache (may contain API responses)
+.kube/
+
+# Local performance test output
+perf-results/
+perf-results.idle-start

@@ -5,6 +5,13 @@ import path from 'node:path';
 import { PortalRegistry } from './portalRegistry';
 
 type Runtime = 'nodejs' | 'python' | 'java';
+const OWNER_REF = /^group:[a-z0-9._-]+\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/;
+const SYSTEM_REF = /^system:[a-z0-9._-]+\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/;
+
+function matchesEntityRef(value: string, pattern: RegExp) {
+  return pattern.test(value) && !/[\r\n]/.test(value);
+}
+
 type Render = (options: {
   ctx: any;
   url: string;
@@ -28,14 +35,22 @@ export function createRenderMonolithicAppAction(options: {
             .regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/)
             .max(40),
         description: z => z.string().min(10).max(200),
-        owner: z => z.string().startsWith('group:'),
-        system: z => z.string().startsWith('system:'),
+        owner: z => z.string().regex(OWNER_REF),
+        system: z => z.string().regex(SYSTEM_REF),
         runtime: z => z.enum(['nodejs', 'python', 'java']),
       },
     },
     async handler(ctx) {
       if (!['nodejs', 'python', 'java'].includes(ctx.input.runtime)) {
         throw new InputError('Unsupported Monolithic runtime');
+      }
+      if (
+        !matchesEntityRef(ctx.input.owner, OWNER_REF) ||
+        !matchesEntityRef(ctx.input.system, SYSTEM_REF)
+      ) {
+        throw new InputError(
+          'Monolithic owner and system must be fully qualified catalog entity refs',
+        );
       }
       const owner = options.githubOwner?.trim();
       if (!owner)

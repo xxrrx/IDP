@@ -268,6 +268,119 @@ describe('portal:github:provision-actions-secrets', () => {
 });
 
 describe('GithubActionsSecretsApiClient failure mapping', () => {
+  it('redacts malformed successful response bodies', async () => {
+    const client = new GithubActionsSecretsApiClient(
+      'fixture-token',
+      jest.fn().mockResolvedValue(new Response('sensitive upstream body')),
+    );
+    await expect(client.getPublicKey('owner', 'repo')).rejects.toThrow(
+      'GitHub Actions secret response is invalid',
+    );
+  });
+
+  it.each(['secrets', 'variables'] as const)(
+    'confirms %s names beyond the first metadata page',
+    async resource => {
+      const first = Array.from({ length: 100 }, (_, index) => ({
+        name: `OTHER_${index}`,
+      }));
+      const request = jest.fn(async (url: string) =>
+        Response.json({
+          [resource]: url.endsWith('page=1')
+            ? first
+            : [{ name: 'REQUIRED_NAME' }],
+        }),
+      );
+      const client = new GithubActionsSecretsApiClient(
+        'fixture-token',
+        request,
+      );
+      const names =
+        resource === 'secrets'
+          ? await client.listSecretNames('owner', 'repo')
+          : await client.listVariableNames('owner', 'repo');
+      expect(names).toHaveLength(101);
+      expect(names).toContain('REQUIRED_NAME');
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(request.mock.calls[1][0]).toContain('per_page=100&page=2');
+    },
+  );
+
+  it('fails closed on invalid metadata and bounds pagination', async () => {
+    const request = jest.fn(async () => Response.json({ variables: null }));
+    const client = new GithubActionsSecretsApiClient('fixture-token', request);
+    await expect(client.listVariableNames('owner', 'repo')).rejects.toThrow(
+      'metadata response is invalid',
+    );
+    request.mockImplementation(async () =>
+      Response.json({
+        variables: Array.from({ length: 100 }, () => ({ name: 'OTHER' })),
+      }),
+    );
+    request.mockClear();
+    await expect(client.listVariableNames('owner', 'repo')).rejects.toThrow(
+      'pagination limit exceeded',
+    );
+    expect(request).toHaveBeenCalledTimes(10);
+  });
+
+  it('updates existing CI gates directly without a truncated list lookup', async () => {
+    const request = jest.fn(async () => new Response(null, { status: 204 }));
+    const client = new GithubActionsSecretsApiClient('fixture-token', request);
+    await client.enableImageCi('owner', 'repo');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith(
+      'https://api.github.com/repos/owner/repo/actions/variables/IMAGE_CI_ENABLED',
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ name: 'IMAGE_CI_ENABLED', value: 'true' }),
+      }),
+    );
+  });
+
+  it('accepts empty HTTP 201 when creating a missing variable', async () => {
+    const request = jest
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 201 }));
+    const client = new GithubActionsSecretsApiClient('fixture-token', request);
+    await client.upsertVariable('owner', 'repo', 'MONO_SSH_PORT', '22');
+    expect(request.mock.calls.map(([, init]) => init.method)).toEqual([
+      'PATCH',
+      'POST',
+    ]);
+  });
+
+  it.each([409, 422])(
+    'recovers a concurrent variable creation returning HTTP %s',
+    async status => {
+      const request = jest
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status: 404 }))
+        .mockResolvedValueOnce(new Response('sensitive body', { status }))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+      const client = new GithubActionsSecretsApiClient(
+        'fixture-token',
+        request,
+      );
+      await client.enableImageCi('owner', 'repo');
+      expect(request.mock.calls.map(([, init]) => init.method)).toEqual([
+        'PATCH',
+        'POST',
+        'PATCH',
+      ]);
+    },
+  );
+
+  it('propagates permission denial without attempting variable creation', async () => {
+    const request = jest.fn(async () => new Response(null, { status: 403 }));
+    const client = new GithubActionsSecretsApiClient('fixture-token', request);
+    await expect(client.enableImageCi('owner', 'repo')).rejects.toThrow(
+      'GitHub denied Actions secret provisioning',
+    );
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     [404, 'GitHub repository or Actions resource was not found'],
     [401, 'GitHub denied Actions secret provisioning'],

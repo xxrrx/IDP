@@ -47,7 +47,13 @@ type Report = {
     recommendedChecks: string[];
   }[];
 };
-export function OperationsPanel({ appName }: { appName?: string }) {
+export function OperationsPanel({
+  appName,
+  isMonolithic = false,
+}: {
+  appName?: string;
+  isMonolithic?: boolean;
+}) {
   const discovery = useApi(discoveryApiRef);
   const client = useApi(fetchApiRef);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -219,7 +225,15 @@ export function OperationsPanel({ appName }: { appName?: string }) {
           </div>
         )}
       </InfoCard>
-      {selected && service && (
+      {selected && service && isMonolithic && (
+        <InfoCard title="Live workload">
+          <Typography>
+            This Monolithic application runs as a Docker container, not on
+            Kubernetes. See the Docker deployment card on the CI/CD tab.
+          </Typography>
+        </InfoCard>
+      )}
+      {selected && service && !isMonolithic && (
         <LiveWorkloadPanel key={`${app}:${service}`} appName={app} service={service} />
       )}
       {busy && <Progress />}

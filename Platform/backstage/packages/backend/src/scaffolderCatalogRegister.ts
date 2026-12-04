@@ -169,6 +169,37 @@ export function createRetryingCatalogRegisterAction(
       let existing = await retry('inspect-location', () =>
         options.catalog.getLocationByRef(locationRef, requestOptions),
       );
+      const dryRun = await retry('read-entity', () =>
+        options.catalog.addLocation(
+          { dryRun: true, type: 'url', target: catalogInfoUrl },
+          requestOptions,
+        ),
+      );
+      const entity =
+        dryRun.entities.find(
+          candidate =>
+            candidate.kind === 'Component' &&
+            candidate.metadata.name === ctx.input.repositoryName,
+        ) ??
+        dryRun.entities.find(candidate => candidate.kind === 'Component') ??
+        dryRun.entities[0];
+      if (!entity) {
+        throw new Error(
+          `Catalog registration failed (taskId=${ctx.task.id}, phase=read-entity, repository=${ctx.input.repoContentsUrl}, location=${catalogInfoUrl}). Repository state: already published. Incomplete work: catalog entity confirmation. The descriptor returned no entities; fix catalog-info.yaml and retry this step`,
+        );
+      }
+      const entityOwner = String(entity.spec?.owner ?? '').toLowerCase();
+      if (
+        entity.kind !== 'Component' ||
+        entity.metadata.name !== ctx.input.repositoryName ||
+        (entity.metadata.namespace ?? 'default').toLowerCase() !== 'default' ||
+        entityOwner !== catalogOwner
+      ) {
+        throw new Error(
+          `Catalog registration failed (taskId=${ctx.task.id}, phase=verify-entity, repository=${ctx.input.repoContentsUrl}, location=${catalogInfoUrl}). Repository state: already published. Incomplete work: catalog entity confirmation. The descriptor Component identity or owner does not match this task; resolve the collision manually`,
+        );
+      }
+
       let registrationState: 'registered' | 'already-registered';
       if (existing) {
         if (existing.type !== 'url' || existing.target !== catalogInfoUrl) {
@@ -190,41 +221,14 @@ export function createRetryingCatalogRegisterAction(
           existing = await retry('inspect-after-add-failure', () =>
             options.catalog.getLocationByRef(locationRef, requestOptions),
           );
-          if (!existing || existing.target !== catalogInfoUrl) throw error;
+          if (
+            !existing ||
+            existing.type !== 'url' ||
+            existing.target !== catalogInfoUrl
+          )
+            throw error;
           registrationState = 'already-registered';
         }
-      }
-
-      const dryRun = await retry('read-entity', () =>
-        options.catalog.addLocation(
-          { dryRun: true, type: 'url', target: catalogInfoUrl },
-          requestOptions,
-        ),
-      );
-      const entity =
-        dryRun.entities.find(
-          candidate =>
-            candidate.kind === 'Component' &&
-            !candidate.metadata.name.startsWith('generated-'),
-        ) ??
-        dryRun.entities.find(
-          candidate => !candidate.metadata.name.startsWith('generated-'),
-        ) ??
-        dryRun.entities[0];
-      if (!entity) {
-        throw new Error(
-          `Catalog registration failed (taskId=${ctx.task.id}, phase=read-entity, repository=${ctx.input.repoContentsUrl}, location=${catalogInfoUrl}). Repository state: already published. Incomplete work: catalog entity confirmation. The descriptor returned no entities; fix catalog-info.yaml and retry this step`,
-        );
-      }
-      const entityOwner = String(entity.spec?.owner ?? '').toLowerCase();
-      if (
-        entity.kind !== 'Component' ||
-        entity.metadata.name !== ctx.input.repositoryName ||
-        entityOwner !== catalogOwner
-      ) {
-        throw new Error(
-          `Catalog registration failed (taskId=${ctx.task.id}, phase=verify-entity, repository=${ctx.input.repoContentsUrl}, location=${catalogInfoUrl}). Repository state: already published. Incomplete work: catalog entity confirmation. The descriptor Component identity or owner does not match this task; resolve the collision manually`,
-        );
       }
 
       ctx.output('entityRef', stringifyEntityRef(entity));

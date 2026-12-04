@@ -47,6 +47,16 @@ spec:
   memberOf: [backstage-users]
 ---
 apiVersion: backstage.io/v1alpha1
+kind: User
+metadata:
+  name: thuan
+spec:
+  profile:
+    displayName: Thuan
+    email: thuannd@local.test
+  memberOf: [backstage-users]
+---
+apiVersion: backstage.io/v1alpha1
 kind: Group
 metadata:
   name: backstage-users

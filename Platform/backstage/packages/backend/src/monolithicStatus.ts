@@ -8,7 +8,15 @@ import { InputError } from '@backstage/errors';
 const execute = promisify(execFile);
 
 export type MonolithicStatus = {
-  state: 'unallocated' | 'absent' | 'running' | 'created' | 'restarting' | 'exited' | 'dead' | 'paused';
+  state:
+    | 'unallocated'
+    | 'absent'
+    | 'running'
+    | 'created'
+    | 'restarting'
+    | 'exited'
+    | 'dead'
+    | 'paused';
   health?: 'healthy' | 'unhealthy';
   sourceSha?: string;
   imageId?: string;
@@ -25,29 +33,72 @@ export function parseMonolithicStatus(stdout: string): MonolithicStatus {
   } catch {
     throw new Error('Docker host returned invalid status');
   }
-  const states = ['unallocated', 'absent', 'running', 'created', 'restarting', 'exited', 'dead', 'paused'];
-  if (!value || !states.includes(String(value.state)) ||
-      typeof value.observedAt !== 'string' || !Number.isFinite(Date.parse(value.observedAt))) {
+  const states = [
+    'unallocated',
+    'absent',
+    'running',
+    'created',
+    'restarting',
+    'exited',
+    'dead',
+    'paused',
+  ];
+  if (
+    !value ||
+    Array.isArray(value) ||
+    typeof value !== 'object' ||
+    typeof value.state !== 'string' ||
+    !states.includes(value.state) ||
+    typeof value.observedAt !== 'string' ||
+    !Number.isFinite(Date.parse(value.observedAt))
+  ) {
     throw new Error('Docker host returned invalid status');
   }
   if (value.state === 'unallocated')
     return { state: 'unallocated', observedAt: value.observedAt };
-  if (typeof value.imageRepository !== 'string' ||
-      !/^docker\.io\/[a-z0-9][a-z0-9_-]*\/[a-z][a-z0-9-]*$/.test(value.imageRepository)) {
+  if (
+    typeof value.imageRepository !== 'string' ||
+    !/^docker\.io\/[a-z0-9][a-z0-9_-]*\/[a-z][a-z0-9-]*$/.test(
+      value.imageRepository,
+    )
+  ) {
     throw new Error('Docker host returned invalid status');
   }
   if (value.state === 'absent')
-    return { state: 'absent', imageRepository: value.imageRepository, observedAt: value.observedAt };
-  if (!['healthy', 'unhealthy'].includes(String(value.health)) ||
-      typeof value.sourceSha !== 'string' || !/^[0-9a-f]{40}$/.test(value.sourceSha) ||
-      typeof value.imageId !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(value.imageId) ||
-      (value.imageDigest !== undefined &&
-        (typeof value.imageDigest !== 'string' ||
-          (value.imageDigest !== '' && !/^sha256:[0-9a-f]{64}$/.test(value.imageDigest)))) ||
-      typeof value.startedAt !== 'string' || !Number.isFinite(Date.parse(value.startedAt))) {
+    return {
+      state: 'absent',
+      imageRepository: value.imageRepository,
+      observedAt: value.observedAt,
+    };
+  if (
+    typeof value.health !== 'string' ||
+    !['healthy', 'unhealthy'].includes(value.health) ||
+    (value.state !== 'running' && value.health === 'healthy') ||
+    typeof value.sourceSha !== 'string' ||
+    !/^[0-9a-f]{40}$/.test(value.sourceSha) ||
+    typeof value.imageId !== 'string' ||
+    !/^sha256:[0-9a-f]{64}$/.test(value.imageId) ||
+    (value.imageDigest !== undefined &&
+      (typeof value.imageDigest !== 'string' ||
+        (value.imageDigest !== '' &&
+          !/^sha256:[0-9a-f]{64}$/.test(value.imageDigest)))) ||
+    typeof value.startedAt !== 'string' ||
+    !Number.isFinite(Date.parse(value.startedAt))
+  ) {
     throw new Error('Docker host returned invalid status');
   }
-  return value as MonolithicStatus;
+  return {
+    state: value.state as MonolithicStatus['state'],
+    health: value.health as MonolithicStatus['health'],
+    sourceSha: value.sourceSha,
+    imageId: value.imageId,
+    ...(value.imageDigest === undefined
+      ? {}
+      : { imageDigest: value.imageDigest as string }),
+    imageRepository: value.imageRepository,
+    startedAt: value.startedAt,
+    observedAt: value.observedAt,
+  };
 }
 
 export type MonolithicHostConfig = {

@@ -76,7 +76,14 @@ export class PortalPermissionPolicy implements PermissionPolicy {
       };
     if (isResourcePermission(request.permission, 'catalog-entity')) {
       if (request.permission.name !== 'catalog.entity.read')
-        return { result: AuthorizeResult.DENY };
+        // Admins may remove an app's entities (OP-29); nobody else may write.
+        return {
+          result:
+            identity?.isAdmin &&
+            request.permission.name === 'catalog.entity.delete'
+              ? AuthorizeResult.ALLOW
+              : AuthorizeResult.DENY,
+        };
       if (identity?.isAdmin) return { result: AuthorizeResult.ALLOW };
       const projects =
         identity && this.registry ? await this.registry.list(identity) : [];
@@ -162,6 +169,14 @@ export class PortalPermissionPolicy implements PermissionPolicy {
       });
     }
     if (isResourcePermission(request.permission, 'scaffolder-template'))
+      return { result: AuthorizeResult.ALLOW };
+    // Admin-only catalog unregistration of an app's registered location (OP-29).
+    if (
+      identity?.isAdmin &&
+      ['catalog.location.read', 'catalog.location.delete'].includes(
+        request.permission.name,
+      )
+    )
       return { result: AuthorizeResult.ALLOW };
     // Plugins outside this list require an explicit policy decision before being enabled.
     if (

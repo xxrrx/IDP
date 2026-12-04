@@ -92,6 +92,51 @@ describe('PortalPermissionPolicy', () => {
       ),
     ).resolves.toEqual({ result: AuthorizeResult.DENY });
   });
+  it('lets only admins unregister catalog locations and delete entities', async () => {
+    const registry = {
+      identity: async (ref: string) => ({
+        entityRef: ref,
+        issuer: 'issuer',
+        subject: ref,
+        isAdmin: ref === 'user:default/backstage-admin',
+      }),
+    } as unknown as PortalRegistry;
+    const boundPolicy = new PortalPermissionPolicy(registry);
+    const permissions = [
+      { name: 'catalog.location.read', attributes: { action: 'read' } },
+      { name: 'catalog.location.delete', attributes: { action: 'delete' } },
+      {
+        name: 'catalog.entity.delete',
+        attributes: { action: 'delete' },
+        type: 'resource',
+        resourceType: 'catalog-entity',
+      },
+    ] as any[];
+    for (const permission of permissions) {
+      await expect(
+        boundPolicy.handle(
+          { permission },
+          user('user:default/backstage-admin'),
+        ),
+      ).resolves.toEqual({ result: AuthorizeResult.ALLOW });
+      await expect(
+        boundPolicy.handle({ permission }, user('user:default/k05-user-a')),
+      ).resolves.toEqual({ result: AuthorizeResult.DENY });
+    }
+    await expect(
+      boundPolicy.handle(
+        {
+          permission: {
+            name: 'catalog.entity.refresh',
+            attributes: { action: 'update' },
+            type: 'resource',
+            resourceType: 'catalog-entity',
+          } as any,
+        },
+        user('user:default/backstage-admin'),
+      ),
+    ).resolves.toEqual({ result: AuthorizeResult.DENY });
+  });
   it('denies anonymous task creation', async () => {
     await expect(
       policy.handle({ permission: taskCreatePermission }),

@@ -25,6 +25,8 @@ import { createProvisionGithubActionsSecretsAction } from './scaffolderGithubSec
 import { createProvisionMonolithicDeliveryAction } from './scaffolderMonolithicSecrets';
 import { PortalRegistry, portalRegistryRef } from './portalRegistry';
 import { guardProjectAction } from './portalProjectGuard';
+import { createAllocateMonolithicHostAction } from './scaffolderMonolithicAllocate';
+import { MonolithicHostAllocator } from './monolithicStatus';
 
 const OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const REPOSITORY_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
@@ -532,6 +534,25 @@ export default createBackendModule({
               ),
               dockerHubToken: config.getOptionalString(
                 'scaffolder.dockerHub.token',
+              ),
+            }),
+            registry,
+            'repositoryName',
+          ),
+          guardProjectAction(
+            createAllocateMonolithicHostAction({
+              allocator: process.env.MONO_CONTROL_SSH_PRIVATE_KEY_B64
+                ? new MonolithicHostAllocator({
+                    host: process.env.MONO_SSH_HOST,
+                    user: process.env.MONO_SSH_USER,
+                    port: process.env.MONO_SSH_PORT,
+                    privateKeyBase64:
+                      process.env.MONO_CONTROL_SSH_PRIVATE_KEY_B64,
+                    knownHostsBase64: process.env.MONO_SSH_KNOWN_HOSTS_B64,
+                  })
+                : undefined,
+              dockerHubAccount: config.getOptionalString(
+                'scaffolder.dockerHub.account',
               ),
             }),
             registry,

@@ -50,57 +50,176 @@ export function parseMonolithicStatus(stdout: string): MonolithicStatus {
   return value as MonolithicStatus;
 }
 
+export type MonolithicHostConfig = {
+  host?: string;
+  user?: string;
+  port?: string;
+  privateKeyBase64?: string;
+  knownHostsBase64?: string;
+};
+
+/** Runs one fixed request against the forced-command host helper. */
+async function runHostHelper(
+  config: MonolithicHostConfig,
+  request: string,
+  role: string,
+  timeoutMs: number,
+): Promise<string> {
+  const { host, user, port, privateKeyBase64, knownHostsBase64 } = config;
+  if (
+    !host ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(host) ||
+    !user ||
+    !/^[a-z_][a-z0-9_-]*$/.test(user) ||
+    !port ||
+    !/^\d{1,5}$/.test(port) ||
+    Number(port) < 1 ||
+    Number(port) > 65535 ||
+    !privateKeyBase64 ||
+    !knownHostsBase64
+  ) {
+    throw new Error(`Docker host ${role} is not configured`);
+  }
+  const key = Buffer.from(privateKeyBase64, 'base64').toString('utf8');
+  const knownHosts = Buffer.from(knownHostsBase64, 'base64').toString('utf8');
+  if (
+    !key.includes('-----BEGIN OPENSSH PRIVATE KEY-----') ||
+    !knownHosts.includes(host)
+  ) {
+    throw new Error(`Docker host ${role} credentials are invalid`);
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'mono-host-'));
+  try {
+    const keyPath = join(dir, 'key');
+    const knownHostsPath = join(dir, 'known_hosts');
+    await writeFile(keyPath, key, { mode: 0o600 });
+    await writeFile(knownHostsPath, knownHosts, { mode: 0o600 });
+    const { stdout } = await execute(
+      'ssh',
+      [
+        '-T',
+        '-F',
+        '/dev/null',
+        '-i',
+        keyPath,
+        '-p',
+        port,
+        '-o',
+        `UserKnownHostsFile=${knownHostsPath}`,
+        '-o',
+        'GlobalKnownHostsFile=/dev/null',
+        '-o',
+        'StrictHostKeyChecking=yes',
+        '-o',
+        'UpdateHostKeys=no',
+        '-o',
+        'IdentitiesOnly=yes',
+        '-o',
+        'BatchMode=yes',
+        '-o',
+        'ConnectTimeout=5',
+        '-o',
+        'LogLevel=ERROR',
+        `${user}@${host}`,
+        request,
+      ],
+      { timeout: timeoutMs, maxBuffer: 8_192 },
+    );
+    return stdout;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 export class MonolithicStatusReader {
-  constructor(private readonly config: {
-    host?: string;
-    user?: string;
-    port?: string;
-    privateKeyBase64?: string;
-    knownHostsBase64?: string;
-  }) {}
+  constructor(private readonly config: MonolithicHostConfig) {}
 
   async read(appName: string): Promise<MonolithicStatus> {
     if (!/^[a-z][a-z0-9-]{1,39}$/.test(appName))
       throw new InputError('Invalid application name');
-    const { host, user, port, privateKeyBase64, knownHostsBase64 } = this.config;
-    if (!host || !/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(host) ||
-        !user || !/^[a-z_][a-z0-9_-]*$/.test(user) ||
-        !port || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535 ||
-        !privateKeyBase64 || !knownHostsBase64) {
-      throw new Error('Docker host observer is not configured');
-    }
-    const key = Buffer.from(privateKeyBase64, 'base64').toString('utf8');
-    const knownHosts = Buffer.from(knownHostsBase64, 'base64').toString('utf8');
-    if (!key.includes('-----BEGIN OPENSSH PRIVATE KEY-----') ||
-        !knownHosts.includes(host)) {
-      throw new Error('Docker host observer credentials are invalid');
-    }
-    const dir = await mkdtemp(join(tmpdir(), 'mono-status-'));
+    let stdout: string;
     try {
-      const keyPath = join(dir, 'key');
-      const knownHostsPath = join(dir, 'known_hosts');
-      await writeFile(keyPath, key, { mode: 0o600 });
-      await writeFile(knownHostsPath, knownHosts, { mode: 0o600 });
-      let stdout: string;
-      try {
-        ({ stdout } = await execute('ssh', [
-          '-T', '-F', '/dev/null', '-i', keyPath, '-p', port,
-          '-o', `UserKnownHostsFile=${knownHostsPath}`,
-          '-o', 'GlobalKnownHostsFile=/dev/null',
-          '-o', 'StrictHostKeyChecking=yes',
-          '-o', 'UpdateHostKeys=no',
-          '-o', 'IdentitiesOnly=yes',
-          '-o', 'BatchMode=yes',
-          '-o', 'ConnectTimeout=5',
-          '-o', 'LogLevel=ERROR',
-          `${user}@${host}`, `status ${appName}`,
-        ], { timeout: 10_000, maxBuffer: 8_192 }));
-      } catch {
-        throw new Error('Docker host status unavailable');
-      }
-      return parseMonolithicStatus(stdout);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
+      stdout = await runHostHelper(
+        this.config,
+        `status ${appName}`,
+        'observer',
+        10_000,
+      );
+    } catch (error) {
+      if (/not configured|credentials are invalid/.test(String(error)))
+        throw error;
+      throw new Error('Docker host status unavailable');
     }
+    return parseMonolithicStatus(stdout);
+  }
+}
+
+export type MonolithicAllocation = {
+  created: boolean;
+  port: number;
+  imageRepository: string;
+  network: string;
+};
+
+export function parseMonolithicAllocation(
+  stdout: string,
+): MonolithicAllocation {
+  let value: Record<string, unknown>;
+  try {
+    value = JSON.parse(stdout);
+  } catch {
+    throw new Error('Docker host returned invalid allocation');
+  }
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    value.state !== 'allocated' ||
+    typeof value.created !== 'boolean' ||
+    typeof value.port !== 'number' ||
+    !Number.isInteger(value.port) ||
+    value.port < 1024 ||
+    value.port > 65535 ||
+    typeof value.imageRepository !== 'string' ||
+    !/^docker\.io\/[a-z0-9][a-z0-9_-]*\/[a-z][a-z0-9-]*$/.test(
+      value.imageRepository,
+    ) ||
+    typeof value.network !== 'string' ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(value.network)
+  ) {
+    throw new Error('Docker host returned invalid allocation');
+  }
+  return {
+    created: value.created,
+    port: value.port,
+    imageRepository: value.imageRepository,
+    network: value.network,
+  };
+}
+
+/**
+ * Requests a platform-chosen loopback port and network for one app using the
+ * Backstage-only control key. The host decides every value; idempotent.
+ */
+export class MonolithicHostAllocator {
+  constructor(private readonly config: MonolithicHostConfig) {}
+
+  async allocate(appName: string): Promise<MonolithicAllocation> {
+    if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(appName) || appName.length > 40)
+      throw new InputError('Invalid application name');
+    let stdout: string;
+    try {
+      stdout = await runHostHelper(
+        this.config,
+        `allocate ${appName}`,
+        'allocator',
+        20_000,
+      );
+    } catch (error) {
+      if (/not configured|credentials are invalid/.test(String(error)))
+        throw error;
+      throw new Error('Docker host allocation unavailable');
+    }
+    return parseMonolithicAllocation(stdout);
   }
 }

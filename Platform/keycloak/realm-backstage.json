@@ -82,7 +82,9 @@
       ]
     }
   ],
+  "defaultGroups": ["/backstage-users"],
   "groups": [
+    { "name": "backstage-users" },
     { "name": "platform-admins" },
     { "name": "platform-operators" }
   ],

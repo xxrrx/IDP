@@ -40,6 +40,8 @@ backend.add(
 
 // See https://backstage.io/docs/features/software-catalog/configuration#subscribing-to-catalog-errors
 backend.add(import('@backstage/plugin-catalog-backend-module-logs'));
+// Mirrors Keycloak group members into catalog Users (no org.yaml edit per user)
+backend.add(import('./keycloakUserProvider'));
 
 // permission plugin
 backend.add(import('@backstage/plugin-permission-backend'));

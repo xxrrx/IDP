@@ -54,6 +54,11 @@ spec:
       input:
         repositoryName: ${{ parameters.appName }}
         catalogOwner: ${{ parameters.owner }}
+    - id: allocate-host
+      name: Allocate Docker host port and network
+      action: portal:monolithic:allocate-host
+      input:
+        repositoryName: ${{ parameters.appName }}
     - id: render-app
       name: Render selected application runtime
       action: portal:monolithic:render-app
@@ -92,7 +97,8 @@ spec:
         content: >-
           Repository `${{ steps['publish-app'].output.remoteUrl }}` and component
           `${{ steps['register'].output.entityRef }}` were created. Fixed Docker Hub
-          public image repository `${{ steps['provision-delivery'].output.imageRepository }}`
+          public image repository `${{ steps['provision-delivery'].output.imageRepository }}`,
+          host loopback port `${{ steps['allocate-host'].output.port }}`
           and SSH credentials were provisioned and the initial workflow was
           dispatched. If a later step fails, retry the same Backstage task
           from its checkpoint; the guarded publisher reuses only a repository

@@ -90,7 +90,10 @@ export default createBackendPlugin({
           host: process.env.MONO_SSH_HOST,
           user: process.env.MONO_SSH_USER,
           port: process.env.MONO_SSH_PORT,
-          privateKeyBase64: process.env.MONO_SSH_PRIVATE_KEY_B64,
+          // Prefer the Backstage-only control key; fall back to the deploy key.
+          privateKeyBase64:
+            process.env.MONO_CONTROL_SSH_PRIVATE_KEY_B64 ||
+            process.env.MONO_SSH_PRIVATE_KEY_B64,
           knownHostsBase64: process.env.MONO_SSH_KNOWN_HOSTS_B64,
         });
         const router = Router();

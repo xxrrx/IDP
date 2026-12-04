@@ -50,6 +50,17 @@ grafana:
   publicUrl: ${GRAFANA_URL}
 
 catalog:
+  providers:
+    # New developers only need a Keycloak account in group `backstage-users`
+    # (realm default group). Disabled when the client secret is empty.
+    portalKeycloak:
+      baseUrl: http://keycloak:8080
+      realm: backstage
+      clientId: backstage-catalog-sync
+      clientSecret: ${KEYCLOAK_CATALOG_SYNC_CLIENT_SECRET}
+      group: backstage-users
+      catalogGroup: backstage-users
+      frequencyMinutes: 1
   locations:
     - type: file
       target: ./examples/entities.yaml

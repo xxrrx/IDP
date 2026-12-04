@@ -36,20 +36,24 @@ describe('monolithic blueprint', () => {
       descriptor.spec.steps.map((step: { action: string }) => step.action),
     ).toEqual([
       'portal:github:repo-target',
+      'portal:monolithic:allocate-host',
       'portal:monolithic:render-app',
       'publish:github',
       'portal:github:provision-monolithic-delivery',
       'portal:catalog:register',
     ]);
-    expect(descriptor.spec.steps[2].input.sourcePath).toBe('./app');
-    expect(descriptor.spec.steps[2].input.repoUrl).toContain(
+    expect(descriptor.spec.steps[3].input.sourcePath).toBe('./app');
+    expect(descriptor.spec.steps[3].input.repoUrl).toContain(
       "steps['app-target'].output.repoUrl",
     );
-    expect(descriptor.spec.steps[1].input.runtime).toBe(
+    expect(descriptor.spec.steps[2].input.runtime).toBe(
       '${{ parameters.runtime }}',
     );
     expect(descriptor.spec.output.text[0].content).toContain(
       "steps['provision-delivery'].output.imageRepository",
+    );
+    expect(descriptor.spec.steps[1].input.repositoryName).toBe(
+      '${{ parameters.appName }}',
     );
   });
 

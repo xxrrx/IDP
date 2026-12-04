@@ -16,11 +16,22 @@ if [[ ${1:-} == --ssh ]]; then
   else
     echo 'Invalid deployment request' >&2; exit 2
   fi
+elif [[ ${1:-} == --ssh-control ]]; then
+  # Platform control key held only by Backstage: read status or request an
+  # allocation. It can never deploy; generated repositories never receive it.
+  local_test=0
+  read -r -a request <<< "${SSH_ORIGINAL_COMMAND:-}"
+  if [[ ${#request[@]} -eq 2 && ${request[0]} =~ ^(status|allocate)$ ]]; then
+    operation=${request[0]}
+    service=${request[1]}
+  else
+    echo 'Invalid control request' >&2; exit 2
+  fi
 else
   [[ ${MONO_LOCAL_TEST:-0} == 1 ]] || { echo 'Direct invocation disabled' >&2; exit 2; }
   local_test=1
-  if [[ ${1:-} == status && $# -eq 2 ]]; then
-    operation=status
+  if [[ ${1:-} =~ ^(status|allocate)$ && $# -eq 2 ]]; then
+    operation=$1
     service=$2
   else
     operation=deploy
@@ -31,6 +42,12 @@ else
 fi
 
 [[ $service =~ ^[a-z][a-z0-9-]{1,39}$ ]] || { echo 'Invalid service' >&2; exit 2; }
+if [[ $operation == allocate ]]; then
+  if [[ $local_test == 1 ]]; then
+    exec bash "${MONO_TEST_ALLOCATOR:?test allocator required}" "$service"
+  fi
+  exec sudo -n /opt/idp/bin/mono-allocate "$service"
+fi
 if [[ $operation == deploy ]]; then
   [[ $digest =~ ^sha256:[0-9a-f]{64}$ && $source_sha =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid release ID' >&2; exit 2; }
 fi

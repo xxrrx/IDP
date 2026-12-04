@@ -286,6 +286,20 @@ export class PortalRegistry {
     return updated;
   }
 
+  /** Records an operator-visible event. Callers must never pass values. */
+  async recordAudit(
+    identity: PortalIdentity,
+    event: string,
+    data: Record<string, string | number>,
+  ) {
+    await this.db('portal_audit').insert({
+      occurred_at: new Date().toISOString(),
+      actor_ref: identity.entityRef,
+      event,
+      data: JSON.stringify(data),
+    });
+  }
+
   async audit(identity: PortalIdentity) {
     if (!identity.isAdmin)
       throw new NotAllowedError('Administrator access required');

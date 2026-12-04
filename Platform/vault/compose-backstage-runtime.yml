@@ -1,0 +1,13 @@
+# Overlay: gives Backstage the Runtime config tab credentials. Add to
+# COMPOSE_FILE after vault/scripts/configure-runtime-secrets.sh setup-backstage
+# and k3s/provision-backstage-runtime-restarter.sh have written the files.
+services:
+  backstage:
+    networks:
+      platform:
+        # Vault binds the backstage-runtime AppRole to this address.
+        ipv4_address: ${BACKSTAGE_PLATFORM_IP:-172.31.0.210}
+    volumes:
+      - ./.secrets/backstage-vault-role-id:/run/secrets/backstage-vault-role-id:ro
+      - ./.secrets/backstage-vault-secret-id:/run/secrets/backstage-vault-secret-id:ro
+      - ./.secrets/backstage-k3s-restarter-token:/run/secrets/backstage-k3s-restarter-token:ro

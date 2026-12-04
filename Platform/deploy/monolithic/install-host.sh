@@ -38,6 +38,18 @@ else
   echo 'Kept existing /opt/idp/allocator.conf'
 fi
 
+# 2b. Runtime variables: enable Vault for new allocations once the mono
+# AppRole credentials exist (vault/scripts/configure-runtime-secrets.sh setup).
+# Existing allocations are not changed.
+if ! grep -q '^MONO_RUNTIME_SECRETS=' /opt/idp/allocator.conf; then
+  if [[ -s /opt/idp/vault/mono-runtime.secret-id ]]; then
+    printf 'MONO_RUNTIME_SECRETS=vault\n' >> /opt/idp/allocator.conf
+    echo 'New allocations read runtime variables from Vault'
+  else
+    echo 'Vault mono credentials missing; run vault/scripts/configure-runtime-secrets.sh setup, then rerun this script to enable runtime variables'
+  fi
+fi
+
 # 3. Narrow sudo rule: the deploy user may run only the allocator as root.
 sudoers=$(mktemp)
 printf '%s ALL=(root) NOPASSWD: /opt/idp/bin/mono-allocate\n' "$deploy_user" > "$sudoers"

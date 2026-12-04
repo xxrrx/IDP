@@ -1,0 +1,12 @@
+groups:
+  - name: idp-vault
+    rules:
+      - alert: VaultSealed
+        expr: vault_core_unsealed == 0
+        for: 2m
+        labels:
+          severity: critical
+          owner: platform
+        annotations:
+          summary: "Vault is sealed"
+          description: "Vault on {{ $labels.instance }} is sealed. Mono deployments with runtime secrets fail and External Secrets stop refreshing until an operator unseals it."

@@ -35,6 +35,13 @@ auth:
         signIn:
           resolvers:
             - resolver: portalCatalogIdentity
+      # app-config.yaml defines a development provider at localhost:8081,
+      # which does not exist inside the container. Config merging cannot
+      # remove it and Backstage initializes every environment, so point it
+      # at the reachable metadata service too (avoids an ECONNREFUSED
+      # unhandled rejection at startup).
+      development:
+        metadataUrl: ${AUTH_OIDC_METADATA_URL}
 
 portal:
   identity:

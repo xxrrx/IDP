@@ -33,11 +33,11 @@ class AllocateTest(unittest.TestCase):
         }
         self.env.pop('SUDO_USER', None)
 
-    def write_settings(self, port_min, port_max, limit=200):
+    def write_settings(self, port_min, port_max, limit=200, extra=''):
         self.settings.write_text(
             f'MONO_IMAGE_ACCOUNT=platform\nMONO_PORT_MIN={port_min}\n'
             f'MONO_PORT_MAX={port_max}\nMONO_DOCKER_NETWORK=bridge\n'
-            f'MONO_MAX_ALLOCATIONS={limit}\n')
+            f'MONO_MAX_ALLOCATIONS={limit}\n{extra}')
         self.settings.chmod(0o644)
 
     def allocate(self, service, busy=''):
@@ -56,6 +56,18 @@ class AllocateTest(unittest.TestCase):
         self.assertEqual(config.stat().st_uid, 0)
         self.assertEqual(oct(config.stat().st_mode & 0o777), '0o644')
         self.assertIn('MONO_HOST_PORT=41002\n', config.read_text())
+
+    def test_runtime_secrets_mode_is_written_only_when_enabled(self):
+        self.allocate('plain')
+        self.assertNotIn('MONO_RUNTIME_SECRETS', (self.root / 'plain' / 'deploy.conf').read_text())
+        self.write_settings(port_min=41000, port_max=41003, extra='MONO_RUNTIME_SECRETS=vault\n')
+        result = self.allocate('withvault')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('MONO_RUNTIME_SECRETS=vault\n', (self.root / 'withvault' / 'deploy.conf').read_text())
+        self.write_settings(port_min=41000, port_max=41003, extra='MONO_RUNTIME_SECRETS=plain\n')
+        bad = self.allocate('badmode')
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertFalse((self.root / 'badmode').exists())
 
     def test_is_idempotent(self):
         first = json.loads(self.allocate('orders').stdout)

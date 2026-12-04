@@ -2,7 +2,14 @@ import {
   coreServices,
   createBackendPlugin,
 } from '@backstage/backend-plugin-api';
-import { InputError, NotAllowedError } from '@backstage/errors';
+import {
+  ConflictError,
+  InputError,
+  NotAllowedError,
+  NotFoundError,
+  ServiceUnavailableError,
+} from '@backstage/errors';
+import { catalogServiceRef } from '@backstage/plugin-catalog-node';
 import express from 'express';
 import Router from 'express-promise-router';
 import {
@@ -14,6 +21,9 @@ import { portalRegistryRef } from './portalRegistry';
 import { KubernetesWorkloadReader } from './kubernetesWorkloads';
 import { GithubActionsReader } from './githubActionsReader';
 import { MonolithicStatusReader } from './monolithicStatus';
+import { GithubActionsSecretsApiClient } from './scaffolderGithubSecrets';
+import { RuntimeApplier, VaultRuntimeStore } from './runtimeConfig';
+import { createRuntimeRouter } from './runtimeConfigRouter';
 
 export default createBackendPlugin({
   pluginId: 'ai-ops',
@@ -26,8 +36,19 @@ export default createBackendPlugin({
         registry: portalRegistryRef,
         logger: coreServices.logger,
         scheduler: coreServices.scheduler,
+        auth: coreServices.auth,
+        catalog: catalogServiceRef,
       },
-      async init({ config, http, httpAuth, registry, logger, scheduler }) {
+      async init({
+        config,
+        http,
+        httpAuth,
+        registry,
+        logger,
+        scheduler,
+        auth,
+        catalog,
+      }) {
         await scheduler.scheduleTask({
           id: 'purge-expired-reports',
           frequency: { hours: 1 },
@@ -95,6 +116,45 @@ export default createBackendPlugin({
             process.env.MONO_CONTROL_SSH_PRIVATE_KEY_B64 ||
             process.env.MONO_SSH_PRIVATE_KEY_B64,
           knownHostsBase64: process.env.MONO_SSH_KNOWN_HOSTS_B64,
+        });
+        const runtimeConfig = config.getOptionalConfig('runtimeConfig');
+        const runtimeStore = new VaultRuntimeStore({
+          url:
+            runtimeConfig?.getOptionalString('vault.url') ??
+            'http://vault:8200',
+          roleIdFile:
+            runtimeConfig?.getOptionalString('vault.roleIdFile') ??
+            '/run/secrets/backstage-vault-role-id',
+          secretIdFile:
+            runtimeConfig?.getOptionalString('vault.secretIdFile') ??
+            '/run/secrets/backstage-vault-secret-id',
+        });
+        const githubToken =
+          config
+            .getOptionalConfigArray('integrations.github')?.[0]
+            ?.getOptionalString('token') ?? '';
+        const runtimeApplier = new RuntimeApplier({
+          github: githubToken.trim()
+            ? {
+                owner: config.getOptionalString('scaffolder.github.centralOwner'),
+                dispatch: (owner, repository, workflow, ref) =>
+                  new GithubActionsSecretsApiClient(githubToken).dispatchBootstrap(
+                    owner,
+                    repository,
+                    workflow,
+                    ref,
+                  ),
+              }
+            : undefined,
+          kubernetes: kubernetesConfig
+            ? {
+                url: kubernetesConfig.getString('url'),
+                caFile: kubernetesConfig.getString('caFile'),
+                tokenFile:
+                  runtimeConfig?.getOptionalString('kubernetes.tokenFile') ??
+                  '/run/secrets/backstage-k3s-restarter-token',
+              }
+            : undefined,
         });
         const router = Router();
         router.use(express.json({ limit: '4kb' }));
@@ -186,6 +246,19 @@ export default createBackendPlugin({
             await workloads.logs(project, req.query.service, req.params.pod),
           );
         });
+        router.use(
+          createRuntimeRouter({
+            registry,
+            store: runtimeStore,
+            applier: runtimeApplier,
+            lookupAnnotations: async entityRef =>
+              (
+                await catalog.getEntityByRef(entityRef, {
+                  credentials: await auth.getOwnServiceCredentials(),
+                })
+              )?.metadata.annotations,
+          }),
+        );
         router.get('/audit', async (_req, res) =>
           res.json({ events: await registry.audit(res.locals.identity) }),
         );
@@ -256,6 +329,18 @@ export default createBackendPlugin({
             }
             if (error instanceof InputError) {
               res.status(400).json({ error: error.message });
+              return;
+            }
+            if (error instanceof NotFoundError) {
+              res.status(404).json({ error: error.message });
+              return;
+            }
+            if (error instanceof ConflictError) {
+              res.status(409).json({ error: error.message });
+              return;
+            }
+            if (error instanceof ServiceUnavailableError) {
+              res.status(503).json({ error: error.message });
               return;
             }
             logger.warn(

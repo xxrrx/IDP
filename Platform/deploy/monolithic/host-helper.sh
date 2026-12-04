@@ -89,9 +89,90 @@ fi
 [[ $network =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || { echo 'Invalid Docker network' >&2; exit 2; }
 [[ $volume == none || $volume =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || { echo 'Invalid Docker volume' >&2; exit 2; }
 
+# Runtime variables (opt-in per allocation): MONO_RUNTIME_SECRETS=vault reads
+# kv/apps/mono/<service> with the host's mono-runtime AppRole before anything
+# is changed. Any Vault failure keeps the existing container (fail closed).
+runtime_mode=${MONO_RUNTIME_SECRETS:-none}
+[[ $runtime_mode == none || $runtime_mode == vault ]] || { echo 'Invalid runtime secrets mode' >&2; exit 2; }
+runtime_env_file=''
+runtime_env_sha=none
+work_dir=''
+cleanup() { [[ -n $work_dir ]] && rm -rf "$work_dir"; return 0; }
+trap cleanup EXIT
+
+load_runtime_env() {
+  local addr=${MONO_VAULT_ADDR:-http://127.0.0.1:8200} cred_dir=/opt/idp/vault
+  local role_id secret_id code token
+  [[ $local_test == 1 ]] && cred_dir=${MONO_TEST_VAULT_CRED_DIR:?test Vault credential dir required}
+  [[ $addr =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { echo 'Invalid Vault address' >&2; exit 2; }
+  for file in "$cred_dir/mono-runtime.role-id" "$cred_dir/mono-runtime.secret-id"; do
+    [[ ! -L $file && -f $file && $(stat -c %u "$file") == 0 ]] || { echo 'Runtime secret credentials unavailable' >&2; exit 1; }
+    (( (8#$(stat -c %a "$file") & 8#022) == 0 )) || { echo 'Runtime secret credentials writable' >&2; exit 1; }
+  done
+  role_id=$(<"$cred_dir/mono-runtime.role-id")
+  secret_id=$(<"$cred_dir/mono-runtime.secret-id")
+  [[ $role_id =~ ^[A-Za-z0-9-]{8,128}$ && $secret_id =~ ^[A-Za-z0-9-]{8,128}$ ]] || { echo 'Runtime secret credentials invalid' >&2; exit 1; }
+
+  work_dir=$(mktemp -d)
+  # Credentials and tokens travel in files/stdin, never in process arguments.
+  code=$(jq -n --arg r "$role_id" --arg s "$secret_id" '{role_id: $r, secret_id: $s}' |
+    curl --silent --max-time 10 -X POST --data @- -o "$work_dir/login" -w '%{http_code}' \
+      "$addr/v1/auth/approle/login" 2>/dev/null) || code=000
+  [[ $code == 200 ]] || { echo "Runtime secrets unavailable (Vault login HTTP $code); existing container retained" >&2; exit 1; }
+  token=$(jq -r '.auth.client_token // empty' "$work_dir/login")
+  rm -f "$work_dir/login"
+  [[ -n $token ]] || { echo 'Runtime secrets unavailable (no Vault token); existing container retained' >&2; exit 1; }
+  printf 'X-Vault-Token: %s\n' "$token" > "$work_dir/header"
+  unset token secret_id
+
+  code=$(curl --silent --max-time 10 -H @"$work_dir/header" -o "$work_dir/kv" -w '%{http_code}' \
+    "$addr/v1/kv/data/apps/mono/$service" 2>/dev/null) || code=000
+  curl --silent --max-time 5 -X POST -H @"$work_dir/header" -o /dev/null \
+    "$addr/v1/auth/token/revoke-self" 2>/dev/null || true
+  rm -f "$work_dir/header"
+  case $code in
+    200) ;;
+    404) rm -f "$work_dir/kv"; return 0 ;;
+    *) echo "Runtime secrets unavailable (Vault read HTTP $code); existing container retained" >&2; exit 1 ;;
+  esac
+
+  # Validate before Docker sees anything: names, reserved names, single-line
+  # string values, at most 64 variables. Errors name the key, never the value.
+  if ! jq -r '
+      def reserved: ["PORT","METRICS_PORT","APP_VERSION","APP_NAME","SERVICE_NAME","APP_ENVIRONMENT"];
+      .data.data
+      | if type != "object" then error("runtime variables are not an object") else . end
+      | if length > 64 then error("more than 64 runtime variables") else . end
+      | to_entries[]
+      | if (.key | test("^[A-Z][A-Z0-9_]{0,63}$") | not) then error("invalid variable name: \(.key | tostring | .[0:64])")
+        elif (.key as $k | reserved | index($k)) then error("reserved variable name: \(.key)")
+        elif (.value | type) != "string" then error("value of \(.key) is not a string")
+        elif (.value | test("[\n\r\u0000]")) then error("value of \(.key) contains a line break or NUL")
+        else "\(.key)=\(.value)" end' "$work_dir/kv" > "$work_dir/env" 2> "$work_dir/err"; then
+    echo "Invalid runtime variables: $(sed -En 's/^jq: error( \([^)]*\))?: //p' "$work_dir/err" | head -1)" >&2
+    exit 2
+  fi
+  rm -f "$work_dir/kv" "$work_dir/err"
+  if [[ -s $work_dir/env ]]; then
+    runtime_env_file=$work_dir/env
+    runtime_env_sha=$(sha256sum "$runtime_env_file" | cut -c1-64)
+  fi
+}
+
+if [[ $operation == deploy && $runtime_mode == vault ]]; then
+  load_runtime_env
+fi
+
+# A failed inspect cannot distinguish a missing container from an unreachable
+# daemon. A successful exact-name inventory is required before reporting absence
+# or proceeding with a first deployment.
+container_id=$(docker container ls --all --filter "name=^/${container}$" --format '{{.ID}}' 2>/dev/null) || {
+  echo 'Docker host unavailable' >&2; exit 1;
+}
+
 if [[ $operation == status ]]; then
   observed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  if ! docker container inspect "$container" >/dev/null 2>&1; then
+  if [[ -z $container_id ]]; then
     printf '{"state":"absent","imageRepository":"%s","observedAt":"%s"}\n' "$MONO_IMAGE_REPO" "$observed_at"
     exit 0
   fi
@@ -121,11 +202,14 @@ fi
 docker network inspect "$network" >/dev/null 2>&1 || { echo 'Docker network unavailable' >&2; exit 1; }
 old_id=''
 old_sha=''
-if docker container inspect "$container" >/dev/null 2>&1; then
+old_env_sha=none
+if [[ -n $container_id ]]; then
   managed=$(docker inspect -f '{{index .Config.Labels "mono.managed"}}' "$container")
   [[ $managed == true ]] || { echo 'Refusing to replace unmanaged container' >&2; exit 1; }
   old_id=$(docker inspect -f '{{.Image}}' "$container")
   old_sha=$(docker inspect -f '{{index .Config.Labels "mono.source-sha"}}' "$container")
+  old_env_sha=$(docker inspect -f '{{index .Config.Labels "mono.runtime-env-sha"}}' "$container")
+  [[ -n $old_env_sha && $old_env_sha != '<no value>' ]] || old_env_sha=none
   [[ $old_id =~ ^sha256:[0-9a-f]{64}$ && $old_sha =~ ^[0-9a-f]{40}$ ]] || { echo 'Existing container lacks rollback metadata' >&2; exit 1; }
 fi
 
@@ -135,11 +219,14 @@ run_container() {
   local selected_image=$1 selected_sha=$2
   local -a args=(run -d --restart unless-stopped --name "$container"
     --label mono.managed=true --label "mono.source-sha=$selected_sha"
+    --label "mono.runtime-env-sha=$runtime_env_sha"
     --network "$network" -p "127.0.0.1:${host_port}:8080"
     --user 1000:1000 --memory 256m --cpus 1 --pids-limit 100 --cap-drop ALL
     --security-opt no-new-privileges --read-only
     --tmpfs /tmp:rw,nosuid,nodev,size=16m)
   if [[ $volume != none ]]; then args+=(-v "${volume}:/app/data"); fi
+  # Rollback also uses the current runtime variables.
+  if [[ -n $runtime_env_file ]]; then args+=(--env-file "$runtime_env_file"); fi
   docker "${args[@]}" "$selected_image" >/dev/null
 }
 
@@ -160,7 +247,7 @@ if [[ -n $old_id ]]; then
   healthy "$old_sha" || { echo 'Existing release is not healthy; refusing replacement' >&2; exit 1; }
   old_digests=$(docker image inspect -f '{{json .RepoDigests}}' "$old_id" 2>/dev/null || true)
   approved_repo=${MONO_IMAGE_REPO#docker.io/}
-  if [[ $old_sha == "$source_sha" && ( $old_digests == *"${approved_repo}@${digest}"* || $old_digests == *"${MONO_IMAGE_REPO}@${digest}"* ) ]]; then
+  if [[ $old_sha == "$source_sha" && $old_env_sha == "$runtime_env_sha" && ( $old_digests == *"${approved_repo}@${digest}"* || $old_digests == *"${MONO_IMAGE_REPO}@${digest}"* ) ]]; then
     echo "Already healthy: source_sha=$source_sha digest=$digest container=$container"
     exit 0
   fi

@@ -36,6 +36,8 @@ case "$PROVISION_MICROSERVICE_METRICS" in
     ;;
 esac
 NAMESPACE="demo-$APP_NAME"
+# Vault endpoint as seen from pods (Service created by bootstrap-external-secrets.sh).
+VAULT_RUNTIME_ADDR=${VAULT_RUNTIME_ADDR:-http://vault.external-secrets.svc:8200}
 PROJECT="$APP_NAME"
 REPO_SECRET=shared-platform-gitops
 
@@ -138,6 +140,24 @@ subjects:
 EOF
 fi
 
+if k -n backstage-observer get serviceaccount backstage-runtime-restarter >/dev/null 2>&1; then
+  k apply -f - <<EOF
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: backstage-runtime-restarter
+  namespace: $NAMESPACE
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: backstage-runtime-restarter
+subjects:
+  - kind: ServiceAccount
+    name: backstage-runtime-restarter
+    namespace: backstage-observer
+EOF
+fi
+
 if k -n platform-monitoring get serviceaccount microservice-log-reader >/dev/null 2>&1; then
   k apply -f - <<EOF
 apiVersion: rbac.authorization.k8s.io/v1
@@ -187,6 +207,42 @@ spec:
         memory: 256Mi
 EOF
 
+# Runtime variables: a platform-owned SecretStore that authenticates to Vault
+# as this namespace's runtime-secrets-reader. Vault policy runtime-micro-read
+# limits it to kv/apps/micro/$NAMESPACE/*. App GitOps may only add
+# ExternalSecrets (see AppProject whitelist), never stores or accounts.
+if k get crd secretstores.external-secrets.io >/dev/null 2>&1; then
+  k apply -f - <<EOF
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: runtime-secrets-reader
+  namespace: $NAMESPACE
+automountServiceAccountToken: false
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: vault-runtime
+  namespace: $NAMESPACE
+spec:
+  provider:
+    vault:
+      server: $VAULT_RUNTIME_ADDR
+      path: kv
+      version: v2
+      auth:
+        kubernetes:
+          mountPath: kubernetes
+          role: micro-runtime
+          serviceAccountRef:
+            name: runtime-secrets-reader
+            audiences: [vault]
+EOF
+else
+  echo 'External Secrets Operator is not installed; runtime variables are disabled for this app' >&2
+fi
+
 # One credential is shared by Applications reading the one GitOps repository.
 repo_url_b64=$(printf %s "$GITOPS_REPO_URL" | base64 | tr -d '\n')
 repo_key_b64=$(base64 < "$ARGO_REPO_SSH_PRIVATE_KEY_FILE" | tr -d '\n')
@@ -230,6 +286,8 @@ spec:
       kind: Ingress
     - group: traefik.io
       kind: Middleware
+    - group: external-secrets.io
+      kind: ExternalSecret
   roles:
     - name: reader
       description: Read only access for this application

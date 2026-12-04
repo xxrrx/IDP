@@ -71,6 +71,12 @@ spec:
             - name: metrics
               containerPort: 9090
               protocol: TCP
+          # Runtime variables from Vault kv/apps/micro/<namespace>/<service>,
+          # synced by runtime-secret.yaml. Explicit env below wins on conflict.
+          envFrom:
+            - secretRef:
+                name: ${workloadName}-runtime
+                optional: true
           env:
             - name: APP_NAME
               value: ${input.appName}
@@ -97,6 +103,36 @@ spec:
             limits:
               cpu: 500m
               memory: 256Mi
+`;
+}
+
+const RUNTIME_SECRET_STORE = 'vault-runtime';
+
+function runtimeSecretYaml(
+  appName: string,
+  serviceName: string,
+  namespace: string,
+) {
+  const workloadName = `${appName}-${serviceName}`;
+  return `apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: ${workloadName}-runtime
+  namespace: ${namespace}
+  labels:
+    app.kubernetes.io/name: ${workloadName}
+    app.kubernetes.io/part-of: ${appName}
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    kind: SecretStore
+    name: ${RUNTIME_SECRET_STORE}
+  target:
+    name: ${workloadName}-runtime
+    creationPolicy: Owner
+  dataFrom:
+    - extract:
+        key: apps/micro/${namespace}/${serviceName}
 `;
 }
 
@@ -283,8 +319,12 @@ export function createRenderMicroserviceGitopsAction(
             serviceYaml(parsed.appName, service.name, namespace),
           ),
           writeFile(
+            resolve(serviceRoot, 'runtime-secret.yaml'),
+            runtimeSecretYaml(parsed.appName, service.name, namespace),
+          ),
+          writeFile(
             resolve(serviceRoot, 'kustomization.yaml'),
-            `apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - deployment.yaml\n  - service.yaml\n${
+            `apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - deployment.yaml\n  - service.yaml\n  - runtime-secret.yaml\n${
               publicServices.includes(service) ? '  - public-route.yaml\n' : ''
             }`,
           ),

@@ -1,0 +1,6 @@
+# Microservice External Secrets Operator: each namespace's service account reads
+# only kv/apps/micro/<its own namespace>/*. configure-runtime-secrets.sh replaces
+# __K8S_ACCESSOR__ with the kubernetes/ auth mount accessor before writing.
+path "kv/data/apps/micro/{{identity.entity.aliases.__K8S_ACCESSOR__.metadata.service_account_namespace}}/*" {
+  capabilities = ["read"]
+}

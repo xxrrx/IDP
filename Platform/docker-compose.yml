@@ -146,7 +146,11 @@ services:
       - ./vault/config/vault.hcl:/vault/config/vault.hcl:ro
     ports:
       - "${PLATFORM_BIND_ADDRESS:-127.0.0.1}:8200:8200"
-    networks: [platform]
+    networks:
+      platform:
+        # Fixed so K3s pods (which cannot use Docker DNS) reach Vault through
+        # the external-secrets/vault Service endpoint. Keep inside PLATFORM_SUBNET.
+        ipv4_address: ${VAULT_PLATFORM_IP:-172.31.0.200}
 
   prometheus:
     image: prom/prometheus:v3.5.0

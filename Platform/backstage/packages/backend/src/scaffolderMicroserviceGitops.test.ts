@@ -74,6 +74,34 @@ describe('portal:microservice:render-gitops', () => {
       );
       expect(serviceYaml).toContain('prometheus.io/scrape: "true"');
       expect(serviceYaml).toContain('port: 9090');
+
+      // Runtime variables: per-service Secret synced from this namespace's
+      // own Vault path, optional so pods start before ESO syncs.
+      expect(deployment).toContain(
+        `envFrom:\n            - secretRef:\n                name: orders-${service}-runtime\n                optional: true`,
+      );
+      expect(deployment.indexOf('envFrom:')).toBeLessThan(
+        deployment.indexOf('env:\n'),
+      );
+      const runtimeSecret = await readFile(
+        join(appRoot, `services/${service}/runtime-secret.yaml`),
+        'utf8',
+      );
+      expect(runtimeSecret).toContain('kind: ExternalSecret');
+      expect(runtimeSecret).toContain(`name: orders-${service}-runtime`);
+      expect(runtimeSecret).toContain('namespace: demo-orders');
+      expect(runtimeSecret).toContain(
+        'secretStoreRef:\n    kind: SecretStore\n    name: vault-runtime',
+      );
+      expect(runtimeSecret).toContain(
+        `key: apps/micro/demo-orders/${service}`,
+      );
+      await expect(
+        readFile(
+          join(appRoot, `services/${service}/kustomization.yaml`),
+          'utf8',
+        ),
+      ).resolves.toContain('  - runtime-secret.yaml\n');
     }
     const publicRoute = await readFile(
       join(appRoot, 'services/api/public-route.yaml'),

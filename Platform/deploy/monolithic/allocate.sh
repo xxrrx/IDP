@@ -40,12 +40,15 @@ port_max=$(setting MONO_PORT_MAX)
 network=$(setting MONO_DOCKER_NETWORK)
 max_allocations=$(setting MONO_MAX_ALLOCATIONS)
 max_allocations=${max_allocations:-200}
+runtime_secrets=$(setting MONO_RUNTIME_SECRETS)
+runtime_secrets=${runtime_secrets:-none}
 [[ $image_account =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo 'Allocator image account invalid' >&2; exit 1; }
 [[ $port_min =~ ^[0-9]{4,5}$ && $port_max =~ ^[0-9]{4,5}$ ]] \
   && (( 10#$port_min >= 1024 && 10#$port_min <= 10#$port_max && 10#$port_max <= 65535 )) \
   || { echo 'Allocator port range invalid' >&2; exit 1; }
 [[ $network =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || { echo 'Allocator network invalid' >&2; exit 1; }
 [[ $max_allocations =~ ^[0-9]{1,4}$ ]] || { echo 'Allocator limit invalid' >&2; exit 1; }
+[[ $runtime_secrets == none || $runtime_secrets == vault ]] || { echo 'Allocator runtime secrets mode invalid' >&2; exit 1; }
 
 image_repo="docker.io/$image_account/$service"
 service_dir=$config_root/$service
@@ -102,6 +105,8 @@ tmp=$(mktemp "$service_dir/.deploy.conf.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 printf 'MONO_IMAGE_REPO=%s\nMONO_HOST_PORT=%d\nMONO_DOCKER_NETWORK=%s\nMONO_VOLUME_NAME=none\n' \
   "$image_repo" "$port" "$network" > "$tmp"
+# New apps read runtime variables from Vault kv/apps/mono/<service>.
+[[ $runtime_secrets == vault ]] && printf 'MONO_RUNTIME_SECRETS=vault\n' >> "$tmp"
 chown 0:0 "$tmp"
 chmod 0644 "$tmp"
 mv -f "$tmp" "$config"

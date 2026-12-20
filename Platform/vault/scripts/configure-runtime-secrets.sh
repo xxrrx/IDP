@@ -8,6 +8,7 @@
 #   vault/scripts/configure-runtime-secrets.sh rotate-mono-secret-id
 #   vault/scripts/configure-runtime-secrets.sh setup-backstage
 #   vault/scripts/configure-runtime-secrets.sh seed-micro <app> <service>...
+#   vault/scripts/configure-runtime-secrets.sh setup-micro-seeder
 #
 # The script is idempotent. It prints mount accessors and role names only;
 # tokens, secret IDs and secret values never reach stdout or command lines.
@@ -159,6 +160,31 @@ setup_backstage() {
   echo "AppRole backstage-runtime ready (bound to $ip/32); credentials in $dir/backstage-vault-*"
 }
 
+setup_micro_seeder() {
+  # Create-only AppRole used by k3s/auto-bootstrap-microservices.sh (root on
+  # this host) to seed the placeholder secret of each new Microservice app.
+  local cidrs dir=${MICRO_SEEDER_DIR:-.secrets} tmp
+  ensure_auth approle approle >/dev/null
+  v policy write runtime-micro-seed - < vault/policies/runtime-micro-seed.hcl >/dev/null
+  cidrs=$(host_cidrs)
+  v write auth/approle/role/micro-seeder \
+    token_policies=runtime-micro-seed token_ttl=2m token_max_ttl=5m \
+    secret_id_ttl=0 token_bound_cidrs="$cidrs" secret_id_bound_cidrs="$cidrs" >/dev/null
+  install -d -m 0700 "$dir"
+  umask 077
+  v read -format=json auth/approle/role/micro-seeder/role-id |
+    jq -r '.data.role_id' > "$dir/micro-seeder.role-id"
+  if [[ ! -s $dir/micro-seeder.secret-id ]]; then
+    tmp=$(mktemp "$dir/.seeder-secret.XXXXXX")
+    v write -f -format=json auth/approle/role/micro-seeder/secret-id > "$tmp" ||
+      { rm -f "$tmp"; echo 'Could not create seeder secret ID' >&2; exit 3; }
+    jq -r '.data.secret_id' "$tmp" > "$dir/micro-seeder.secret-id"
+    rm -f "$tmp"
+  fi
+  chmod 0600 "$dir/micro-seeder.role-id" "$dir/micro-seeder.secret-id"
+  echo "AppRole micro-seeder ready (create-only, bound to $cidrs); credentials in $dir/micro-seeder.*"
+}
+
 seed_micro() {
   local app=${1:-} namespace path
   shift || true
@@ -201,6 +227,11 @@ case ${1:-} in
   rotate-mono-secret-id)
     [[ $(id -u) == 0 ]] || { echo 'run as root' >&2; exit 2; }
     write_mono_secret_id
+    ;;
+  setup-micro-seeder)
+    [[ $(id -u) == 0 ]] || { echo 'run as root' >&2; exit 2; }
+    ensure_kv
+    setup_micro_seeder
     ;;
   seed-micro)
     shift

@@ -5,6 +5,7 @@ import { InputError } from '@backstage/errors';
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
 
 import {
+  isPublicService,
   MicroserviceInput,
   SERVICE_RUNTIMES,
   validateMicroserviceInput,
@@ -264,11 +265,7 @@ export function createRenderMicroserviceGitopsAction(
       const namespace = `demo-${parsed.appName}`;
       const resources: string[] = [];
       const imageUpdateFiles: string[] = [];
-      const publicServices = parsed.services.filter(
-        service =>
-          service.exposure === 'public' ||
-          (service.exposure !== 'internal' && service.name === 'api'),
-      );
+      const publicServices = parsed.services.filter(isPublicService);
       const publicBaseUrl = options.publicBaseUrl?.replace(/\/$/, '');
       if (
         publicServices.length &&

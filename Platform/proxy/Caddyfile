@@ -52,6 +52,20 @@ alertmanager.{$PUBLIC_TOOLS_DOMAIN} {
     handle /apps/* {
         reverse_proxy k3s:30081
     }
+
+    # Monolithic apps: /mono/<app>/... -> container mono-<app>:8080 on the
+    # dedicated mono-apps network. New apps need no Caddy change; an unknown
+    # name fails DNS and returns 502.
+    @mono_bare path_regexp mono_bare ^/mono/([a-z][a-z0-9-]{0,39})$
+    redir @mono_bare {path}/ 308
+
+    @mono path_regexp mono ^/mono/([a-z][a-z0-9-]{0,39})/
+    handle @mono {
+        uri strip_prefix /mono/{re.mono.1}
+        reverse_proxy mono-{re.mono.1}:8080 {
+            header_up X-Forwarded-Prefix /mono/{re.mono.1}
+        }
+    }
     handle {
         reverse_proxy backstage:7007
     }

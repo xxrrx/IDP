@@ -176,6 +176,7 @@ describe('portal:microservice:render-app', () => {
       githubOwner: 'central-platform',
       sharedGitopsRepo: 'platform-gitops',
       dockerHubAccount: 'ledoanmanh',
+      publicBaseUrl: 'https://161.97.177.77',
     }) as unknown as TemplateAction;
     const gitopsAction = createRenderMicroserviceGitopsAction({
       dockerHubAccount: 'platform-images',
@@ -243,6 +244,23 @@ describe('portal:microservice:render-app', () => {
       ).resolves.toContain(
         'https://argocd.example.test/#/applications/argocd/orders',
       );
+      const ordersCatalog = YAML.parse(
+        await readFile(
+          path.join(outputRoot, 'orders/app/catalog-info.yaml'),
+          'utf8',
+        ),
+      );
+      const webLinks = ordersCatalog.metadata.links.filter(
+        (link: { icon: string }) => link.icon === 'externalLink',
+      );
+      // Auto exposure: only `api` is public; `worker` stays internal.
+      expect(webLinks).toEqual([
+        {
+          title: 'Open api service',
+          url: 'https://161.97.177.77/apps/orders/api/',
+          icon: 'externalLink',
+        },
+      ]);
       const workflow = await readFile(
         path.join(outputRoot, 'orders/app/.github/workflows/ci.yaml'),
         'utf8',

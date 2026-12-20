@@ -15,7 +15,7 @@ deploy_user=${MONO_DEPLOY_USER:-mono-deploy}
 image_account=${MONO_IMAGE_ACCOUNT:?set MONO_IMAGE_ACCOUNT to the Docker Hub account}
 port_min=${MONO_PORT_MIN:-18080}
 port_max=${MONO_PORT_MAX:-18999}
-network=${MONO_DOCKER_NETWORK:-bridge}
+network=${MONO_DOCKER_NETWORK:-mono-apps}
 env_file=${PLATFORM_ENV_FILE:-$platform/.env}
 key_file=$platform/.secrets/mono-control
 
@@ -48,6 +48,30 @@ if ! grep -q '^MONO_RUNTIME_SECRETS=' /opt/idp/allocator.conf; then
   else
     echo 'Vault mono credentials missing; run vault/scripts/configure-runtime-secrets.sh setup, then rerun this script to enable runtime variables'
   fi
+fi
+
+# 2c. Public routing: Caddy reaches mono-<app>:8080 over the mono-apps
+# network (created by `docker compose up -d proxy`). Move allocations still on
+# the default bridge to it; running containers are connected now, and the
+# next deploy recreates them on the new network.
+if grep -q '^MONO_DOCKER_NETWORK=bridge$' /opt/idp/allocator.conf; then
+  sed -i 's/^MONO_DOCKER_NETWORK=bridge$/MONO_DOCKER_NETWORK=mono-apps/' /opt/idp/allocator.conf
+  echo 'New allocations use the mono-apps network'
+fi
+if docker network inspect mono-apps >/dev/null 2>&1; then
+  for conf in /opt/idp/apps/*/deploy.conf; do
+    [[ -f $conf && ! -L $conf ]] || continue
+    if grep -q '^MONO_DOCKER_NETWORK=bridge$' "$conf"; then
+      sed -i 's/^MONO_DOCKER_NETWORK=bridge$/MONO_DOCKER_NETWORK=mono-apps/' "$conf"
+      app=$(basename "$(dirname "$conf")")
+      if docker inspect "mono-$app" >/dev/null 2>&1; then
+        docker network connect mono-apps "mono-$app" 2>/dev/null || true
+      fi
+      echo "Moved $app to the mono-apps network"
+    fi
+  done
+else
+  echo 'mono-apps network missing; run docker compose --profile public up -d proxy, then rerun this script' >&2
 fi
 
 # 3. Narrow sudo rule: the deploy user may run only the allocator as root.

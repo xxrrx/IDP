@@ -9,7 +9,9 @@ import {
 } from '@backstage/plugin-scaffolder-node';
 
 import {
+  isPublicService,
   MicroserviceInput,
+  normalizePublicBaseUrl,
   SERVICE_RUNTIMES,
   validateMicroserviceInput,
 } from './scaffolderMicroserviceInput';
@@ -29,6 +31,8 @@ export function createRenderMicroserviceAppAction(options: {
   dockerHubAccount?: string;
   gitopsUpdaterUrl?: string;
   argocdPublicUrl?: string;
+  /** Portal origin; public services are linked at /apps/<app>/<service>/. */
+  publicBaseUrl?: string;
   registry?: PortalRegistry;
 }): TemplateAction<MicroserviceInput> {
   return createTemplateAction({
@@ -86,6 +90,7 @@ export function createRenderMicroserviceAppAction(options: {
       ) {
         throw new Error('Central repository settings are not configured');
       }
+      const publicBaseUrl = normalizePublicBaseUrl(options.publicBaseUrl);
       const appRoot = path.resolve(ctx.workspacePath, 'app');
       try {
         await lstat(appRoot);
@@ -110,6 +115,12 @@ export function createRenderMicroserviceAppAction(options: {
         argocdPublicUrl:
           options.argocdPublicUrl ?? 'https://argocd.example.test',
         services: input.services,
+        publicServiceUrls: publicBaseUrl
+          ? input.services.filter(isPublicService).map(service => ({
+              name: service.name,
+              url: `${publicBaseUrl}/apps/${input.appName}/${service.name}/`,
+            }))
+          : [],
       };
       await options.render({
         ctx,

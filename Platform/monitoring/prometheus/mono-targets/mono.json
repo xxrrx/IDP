@@ -1,0 +1,50 @@
+[
+  {
+    "targets": [
+      "mono-chen-test-monolithic:9090"
+    ],
+    "labels": {
+      "mono_app": "chen-test-monolithic"
+    }
+  },
+  {
+    "targets": [
+      "mono-chen-test-monolithic-123:9090"
+    ],
+    "labels": {
+      "mono_app": "chen-test-monolithic-123"
+    }
+  },
+  {
+    "targets": [
+      "mono-chen-test-monolithic-dev01:9090"
+    ],
+    "labels": {
+      "mono_app": "chen-test-monolithic-dev01"
+    }
+  },
+  {
+    "targets": [
+      "mono-chen-test-monolithicdev03:9090"
+    ],
+    "labels": {
+      "mono_app": "chen-test-monolithicdev03"
+    }
+  },
+  {
+    "targets": [
+      "mono-chenok:9090"
+    ],
+    "labels": {
+      "mono_app": "chenok"
+    }
+  },
+  {
+    "targets": [
+      "mono-test123:9090"
+    ],
+    "labels": {
+      "mono_app": "test123"
+    }
+  }
+]

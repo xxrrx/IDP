@@ -74,6 +74,7 @@ describe('monolithic blueprint', () => {
         });
         const action = createRenderMonolithicAppAction({
           githubOwner: 'central-platform',
+          publicBaseUrl: 'https://161.97.177.77/',
           render: async ({ ctx, url, targetPath, values }) => {
             await fetch.handler({
               ...ctx,
@@ -113,6 +114,11 @@ describe('monolithic blueprint', () => {
           'central-platform/orders-mono',
         );
         expect(catalog.spec.owner).toBe('group:default/platform');
+        expect(catalog.metadata.links[0]).toEqual({
+          title: 'Open application',
+          url: 'https://161.97.177.77/mono/orders-mono/',
+          icon: 'externalLink',
+        });
         expect(await readFile(path.join(app, '.template-root'), 'utf8')).toBe(
           'app\n',
         );

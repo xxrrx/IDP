@@ -99,12 +99,16 @@ spec:
           `${{ steps['register'].output.entityRef }}` were created. Fixed Docker Hub
           public image repository `${{ steps['provision-delivery'].output.imageRepository }}`,
           host loopback port `${{ steps['allocate-host'].output.port }}`
+          (public URL `${{ steps['render-app'].output.publicUrl }}` once the first deploy is healthy)
           and SSH credentials were provisioned and the initial workflow was
           dispatched. If a later step fails, retry the same Backstage task
           from its checkpoint; the guarded publisher reuses only a repository
           carrying this task's marker, and catalog registration reuses the
           exact location. Do not create a second repository or print secrets.
     links:
+      - title: Open application
+        icon: externalLink
+        url: ${{ steps['render-app'].output.publicUrl }}
       - title: Application repository
         icon: github
         url: ${{ steps['publish-app'].output.remoteUrl }}

@@ -19,6 +19,20 @@ export type MicroserviceInput = {
 
 export type MicroserviceService = MicroserviceInput['services'][number];
 
+/** Auto exposes only the service named `api`; explicit choices win. */
+export function isPublicService(service: MicroserviceService) {
+  return (
+    service.exposure === 'public' ||
+    (service.exposure !== 'internal' && service.name === 'api')
+  );
+}
+
+/** Returns the portal origin without a trailing slash, or undefined if unusable. */
+export function normalizePublicBaseUrl(value?: string) {
+  const base = value?.trim().replace(/\/$/, '');
+  return base && /^https?:\/\/[^/]+$/.test(base) ? base : undefined;
+}
+
 export function parseMicroserviceInput<
   T extends {
     appName: string;

@@ -1,0 +1,12 @@
+apiVersion: 1
+
+providers:
+  - name: monolithic
+    orgId: 1
+    folder: Monolithic
+    folderUid: monolithic
+    type: file
+    disableDeletion: true
+    editable: false
+    options:
+      path: /etc/grafana/provisioning/dashboards/json-monolithic

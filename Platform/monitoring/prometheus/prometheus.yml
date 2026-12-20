@@ -35,6 +35,13 @@ scrape_configs:
     static_configs:
       - targets: ["cadvisor:8080"]
 
+  # Monolithic apps run as Docker containers on the mono-apps network.
+  # scripts/sync-mono-targets.sh keeps this list current.
+  - job_name: monolithic-app-metrics
+    file_sd_configs:
+      - files: ["/etc/prometheus/mono-targets/*.json"]
+        refresh_interval: 1m
+
   # The K3s NodePort is reachable only inside the Compose network. Keep
   # application namespaces at ingest so unrelated cluster metadata is not
   # exposed through the shared Prometheus datasource.

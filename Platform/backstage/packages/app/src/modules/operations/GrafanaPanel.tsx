@@ -12,7 +12,11 @@ import {
 } from '@backstage/core-components';
 import { Button, Typography } from '@material-ui/core';
 
-type Dashboard = { url: string; namespace: string };
+type Dashboard = {
+  url: string;
+  namespace: string;
+  kind?: 'monolithic' | 'microservice';
+};
 
 export function GrafanaPanel({ appName }: { appName: string }) {
   const discovery = useApi(discoveryApiRef);
@@ -63,8 +67,18 @@ export function GrafanaPanel({ appName }: { appName: string }) {
         {dashboard && (
           <>
             <Typography paragraph>
-              Dashboard for namespace <strong>{dashboard.namespace}</strong>{' '}
-              shows Deployment and Pod state, restarts, and recent Pod logs.
+              {dashboard.kind === 'monolithic' ? (
+                <>
+                  Dashboard for the Docker container of <strong>{appName}</strong>{' '}
+                  shows availability, request rate, error ratio and latency.
+                </>
+              ) : (
+                <>
+                  Dashboard for namespace <strong>{dashboard.namespace}</strong>{' '}
+                  shows Deployment and Pod state, restarts, and recent Pod
+                  logs.
+                </>
+              )}
             </Typography>
             <Button
               variant="outlined"

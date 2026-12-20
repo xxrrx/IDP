@@ -9,6 +9,11 @@ metadata:
     backstage.io/kubernetes-namespace: demo-${{ values.appName }}
     backstage.io/kubernetes-label-selector: app.kubernetes.io/part-of=${{ values.appName }}
   links:
+{%- for service in values.publicServiceUrls %}
+    - title: Open ${{ service.name }} service
+      url: ${{ service.url }}
+      icon: externalLink
+{%- endfor %}
     - title: Application repository
       url: https://github.com/${{ values.githubOwner }}/${{ values.appRepo }}
       icon: github

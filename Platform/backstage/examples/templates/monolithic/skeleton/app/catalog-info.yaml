@@ -7,6 +7,11 @@ metadata:
     github.com/project-slug: ${{ values.githubOwner }}/${{ values.appName }}
     portal.doan.dev/delivery: monolithic
   links:
+{%- if values.publicUrl %}
+    - title: Open application
+      url: ${{ values.publicUrl }}
+      icon: externalLink
+{%- endif %}
     - title: Application repository
       url: https://github.com/${{ values.githubOwner }}/${{ values.appName }}
       icon: github

@@ -53,6 +53,7 @@ export default createBackendModule({
             githubOwner: config.getOptionalString(
               'scaffolder.github.centralOwner',
             ),
+            publicBaseUrl: config.getString('app.baseUrl'),
           }),
           createRenderMicroserviceAppAction({
             registry,
@@ -74,6 +75,7 @@ export default createBackendModule({
             argocdPublicUrl: config.getOptionalString(
               'scaffolder.argocd.publicUrl',
             ),
+            publicBaseUrl: config.getString('app.baseUrl'),
           }),
           guardProjectAction(
             createRenderMicroserviceGitopsAction({

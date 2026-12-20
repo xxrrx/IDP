@@ -23,6 +23,7 @@ import { GithubActionsReader } from './githubActionsReader';
 import { MonolithicStatusReader } from './monolithicStatus';
 import { GithubActionsSecretsApiClient } from './scaffolderGithubSecrets';
 import { RuntimeApplier, VaultRuntimeStore } from './runtimeConfig';
+import { grafanaTarget } from './grafanaDashboard';
 import { createRuntimeRouter } from './runtimeConfigRouter';
 
 export default createBackendPlugin({
@@ -179,10 +180,11 @@ export default createBackendPlugin({
           const publicUrl =
             config.getOptionalString('grafana.publicUrl') ??
             'http://localhost:3001';
-          const url = new URL(
-            '/d/microservices-k3s/microservices-k3s',
-            publicUrl,
-          );
+          const entity = await catalog.getEntityByRef(project.entityRef, {
+            credentials: await auth.getOwnServiceCredentials(),
+          });
+          const target = grafanaTarget(entity?.metadata.annotations, project);
+          const url = new URL(target.path, publicUrl);
           if (
             !['http:', 'https:'].includes(url.protocol) ||
             url.username ||
@@ -190,9 +192,13 @@ export default createBackendPlugin({
           ) {
             throw new Error('Grafana public URL is invalid');
           }
-          url.searchParams.set('var-namespace', project.namespace);
+          url.searchParams.set(target.variable, target.value);
           res.setHeader('Cache-Control', 'no-store');
-          res.json({ url: url.toString(), namespace: project.namespace });
+          res.json({
+            url: url.toString(),
+            namespace: project.namespace,
+            kind: target.kind,
+          });
         });
         router.get('/projects/:app/actions/runs', async (req, res) => {
           const project = await registry.authorizedProject(

@@ -3,6 +3,7 @@ import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
 import { cp, lstat, mkdtemp, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { PortalRegistry } from './portalRegistry';
+import { normalizePublicBaseUrl } from './scaffolderMicroserviceInput';
 
 type Runtime = 'nodejs' | 'python' | 'java';
 const OWNER_REF = /^group:[a-z0-9._-]+\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/;
@@ -22,6 +23,8 @@ type Render = (options: {
 export function createRenderMonolithicAppAction(options: {
   render: Render;
   githubOwner?: string;
+  /** Portal origin; Caddy serves each app at /mono/<app>/. */
+  publicBaseUrl?: string;
   registry?: PortalRegistry;
 }) {
   return createTemplateAction({
@@ -70,6 +73,10 @@ export function createRenderMonolithicAppAction(options: {
           );
         }
       }
+      const publicBase = normalizePublicBaseUrl(options.publicBaseUrl);
+      const publicUrl = publicBase
+        ? `${publicBase}/mono/${ctx.input.appName}/`
+        : undefined;
       const app = path.resolve(ctx.workspacePath, 'app');
       try {
         await lstat(app);
@@ -84,6 +91,7 @@ export function createRenderMonolithicAppAction(options: {
         system: ctx.input.system,
         runtime: ctx.input.runtime as Runtime,
         githubOwner: owner,
+        publicUrl: publicUrl ?? '',
       };
       const stage = await mkdtemp(
         path.join(ctx.workspacePath, '.mono-render-'),
@@ -120,6 +128,7 @@ export function createRenderMonolithicAppAction(options: {
         await rm(stage, { recursive: true, force: true });
       }
       ctx.output('runtime', ctx.input.runtime);
+      ctx.output('publicUrl', publicUrl ?? 'Public base URL not configured');
     },
   });
 }
